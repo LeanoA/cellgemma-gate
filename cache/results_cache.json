@@ -1,0 +1,237 @@
+{
+  "schema_version": "1.0.0",
+  "provenance": {
+    "_generated": true,
+    "model_id": "google/cellgemma-e4b",
+    "revision": "main",
+    "runtime": "transformers-bnb-4bit",
+    "quantization": "bnb-4bit",
+    "decoder": "tahoe",
+    "seed": 42,
+    "temperature": 0.7,
+    "top_k": 64,
+    "top_p": 0.95,
+    "timestamp_utc": "2026-12-14T03:11:17+00:00",
+    "asset_sha256": {}
+  },
+  "runs": [
+    {
+      "scenario_id": "tahoe_panobinostat_0.5uM_cell0",
+      "dataset": "tahoe",
+      "decoder": "tahoe",
+      "cell_idx": 0,
+      "target_gene": "EGFR",
+      "provenance": {
+        "_generated": true,
+        "model_id": "google/cellgemma-e4b",
+        "revision": "main",
+        "runtime": "transformers-bnb-4bit",
+        "quantization": "bnb-4bit",
+        "decoder": "tahoe",
+        "seed": 42,
+        "temperature": 0.7,
+        "top_k": 64,
+        "top_p": 0.95,
+        "timestamp_utc": "2026-12-14T02:57:56+00:00",
+        "asset_sha256": {}
+      },
+      "gates": [
+        {
+          "id": "safety.preclinical_text",
+          "category": "safety",
+          "status": "PASS",
+          "measured": "ALLOWED_PRECLINICAL_TEXT",
+          "threshold": "ALLOWED_PRECLINICAL_TEXT",
+          "remediation": ""
+        },
+        {
+          "id": "contract.prompt_wrapper",
+          "category": "contract",
+          "status": "PASS",
+          "measured": "transformers",
+          "threshold": "0 violations",
+          "remediation": ""
+        },
+        {
+          "id": "decoder.quantization_safety",
+          "category": "decoder",
+          "status": "WARN",
+          "measured": "bnb-4bit",
+          "threshold": "PLE in bf16",
+          "remediation": "Quantization 'bnb-4bit' is unbenchmarked against BF16 reference; record seed stability and mean_delta_global baseline margin carefully."
+        },
+        {
+          "id": "biology.top_k_target_visibility",
+          "category": "biology",
+          "status": "WARN",
+          "measured": {
+            "target": "EGFR",
+            "rank": 2062
+          },
+          "threshold": "rank <= 1000",
+          "remediation": "EGFR ranks #2062; truncated from Source: window."
+        }
+      ],
+      "summary": {
+        "passed": 2,
+        "warned": 2,
+        "failed": 0,
+        "overall_status": "PASS"
+      },
+      "seeds": [
+        {
+          "seed": 42,
+          "up_count": 465,
+          "down_count": 458,
+          "invalid_token_count": 0,
+          "syntactic_validity_pct": 100.0,
+          "latency_ms": 355537.66,
+          "peak_vram_mb": 11126.39,
+          "tokens_generated": 2048
+        },
+        {
+          "seed": 43,
+          "up_count": 462,
+          "down_count": 447,
+          "invalid_token_count": 0,
+          "syntactic_validity_pct": 100.0,
+          "latency_ms": 351604.32,
+          "peak_vram_mb": 11126.39,
+          "tokens_generated": 2048
+        },
+        {
+          "seed": 44,
+          "up_count": 475,
+          "down_count": 443,
+          "invalid_token_count": 0,
+          "syntactic_validity_pct": 100.0,
+          "latency_ms": 350157.59,
+          "peak_vram_mb": 11126.39,
+          "tokens_generated": 2048
+        }
+      ],
+      "stability": {
+        "seed_count": 3,
+        "pairwise_jaccard_mean": 0.6137,
+        "mean_latency_ms": 352433.19,
+        "mean_syntactic_validity_pct": 100.0
+      },
+      "baseline_comparison": {
+        "mean_delta_global_present": true,
+        "mean_delta_nonzero_genes": 19491,
+        "stage2_numeric_available": false
+      }
+    },
+    {
+      "scenario_id": "k562_myc_knockdown_cell0",
+      "dataset": "k562",
+      "decoder": "k562",
+      "cell_idx": 0,
+      "target_gene": "MYC",
+      "provenance": {
+        "_generated": true,
+        "model_id": "google/cellgemma-e4b",
+        "revision": "main",
+        "runtime": "transformers-bnb-4bit",
+        "quantization": "bnb-4bit",
+        "decoder": "k562",
+        "seed": 42,
+        "temperature": 0.7,
+        "top_k": 64,
+        "top_p": 0.95,
+        "timestamp_utc": "2026-12-14T03:11:17+00:00",
+        "asset_sha256": {}
+      },
+      "gates": [
+        {
+          "id": "safety.preclinical_text",
+          "category": "safety",
+          "status": "PASS",
+          "measured": "ALLOWED_PRECLINICAL_TEXT",
+          "threshold": "ALLOWED_PRECLINICAL_TEXT",
+          "remediation": ""
+        },
+        {
+          "id": "contract.prompt_wrapper",
+          "category": "contract",
+          "status": "PASS",
+          "measured": "transformers",
+          "threshold": "0 violations",
+          "remediation": ""
+        },
+        {
+          "id": "decoder.quantization_safety",
+          "category": "decoder",
+          "status": "WARN",
+          "measured": "bnb-4bit",
+          "threshold": "PLE in bf16",
+          "remediation": "Quantization 'bnb-4bit' is unbenchmarked against BF16 reference; record seed stability and mean_delta_global baseline margin carefully."
+        },
+        {
+          "id": "biology.top_k_target_visibility",
+          "category": "biology",
+          "status": "WARN",
+          "measured": {
+            "target": "MYC",
+            "rank": 1267
+          },
+          "threshold": "rank <= 1000",
+          "remediation": "MYC ranks #1267; truncated from Source: window."
+        }
+      ],
+      "summary": {
+        "passed": 2,
+        "warned": 2,
+        "failed": 0,
+        "overall_status": "PASS"
+      },
+      "seeds": [
+        {
+          "seed": 42,
+          "up_count": 418,
+          "down_count": 515,
+          "invalid_token_count": 1,
+          "syntactic_validity_pct": 99.9,
+          "latency_ms": 329410.49,
+          "peak_vram_mb": 11410.77,
+          "tokens_generated": 1931
+        },
+        {
+          "seed": 43,
+          "up_count": 344,
+          "down_count": 288,
+          "invalid_token_count": 1,
+          "syntactic_validity_pct": 99.84,
+          "latency_ms": 227624.06,
+          "peak_vram_mb": 11410.77,
+          "tokens_generated": 1287
+        },
+        {
+          "seed": 44,
+          "up_count": 331,
+          "down_count": 360,
+          "invalid_token_count": 1,
+          "syntactic_validity_pct": 99.86,
+          "latency_ms": 244366.81,
+          "peak_vram_mb": 11410.77,
+          "tokens_generated": 1405
+        }
+      ],
+      "stability": {
+        "seed_count": 3,
+        "pairwise_jaccard_mean": 0.4831,
+        "mean_latency_ms": 267133.79,
+        "mean_syntactic_validity_pct": 99.87
+      },
+      "baseline_comparison": {
+        "mean_delta_global_present": true,
+        "mean_delta_nonzero_genes": 16528,
+        "stage2_numeric_available": false
+      }
+    }
+  ],
+  "baseline_comparison": {
+    "mean_delta_global_paired_runs": 2,
+    "all_runs_paired_with_baseline": true
+  }
+}
