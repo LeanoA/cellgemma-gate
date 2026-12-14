@@ -5,7 +5,7 @@ import marimo
 __generated_with = "0.26.1"
 app = marimo.App(
     width="medium",
-    app_title="cellgemma-gate — Preclinical EvalOps Explorer",
+    app_title="cellgemma-gate — EvalOps & Contract Flight Recorder",
 )
 
 
@@ -714,15 +714,16 @@ a { text-underline-offset: 0.18em; }
             <div class="cg-title-wrap">
               <div class="cg-title-line">
                 <h1 class="cg-title">cellgemma-gate</h1>
+                <span class="cg-pill cg-pill-peri">EvalOps Flight Recorder</span>
                 <span class="cg-pill cg-pill-lilac">Apache 2.0</span>
                 <span class="cg-pill cg-pill-sage">
-                  {svg_icon("shield", 13)}<span>Preclinical Only</span>
+                  {svg_icon("shield", 13)}<span>Research-Only Boundary</span>
                 </span>
               </div>
               <p class="cg-subtitle">
-                Preclinical EvalOps &amp; Contract Explorer for
-                <code>google/cellgemma-e4b</code>. Static WASM viewer reading
-                <code>cache/results_cache.json</code> with zero backend or PHI.
+                Contract Firewall, Quantization Auditor &amp; Flight Recorder for specialized open
+                models. Case Study #1: <code>google/cellgemma-e4b</code> (Gemma Ecosystem).
+                Reads cached telemetry from <code>cache/results_cache.json</code> with zero backend.
               </p>
             </div>
           </div>
@@ -1213,8 +1214,9 @@ def _(active_payload, esc, mo, scenario_filter, status_pill, svg_icon):
           <div class="cg-panel">
             <h2 class="cg-h2">View C: Limitations &amp; Scope Card</h2>
             <p class="cg-prose">
-              Guardrails and empirically verified operating boundaries enforced by
-              <code>cellgemma-gate</code>.
+              Transferable contract-firewall guardrails demonstrated on
+              <code>google/cellgemma-e4b</code>: input window verification, strict prompt
+              wrapping, downstream decoder guards, and active regulatory boundaries.
             </p>
           </div>
 
@@ -1331,9 +1333,12 @@ def _(active_payload, esc, mo, scenario_filter, status_pill, svg_icon):
         """
         <footer class="cg-footer">
           <span>
-            <strong>cellgemma-gate</strong> · Strictly Preclinical / Research Only · Apache 2.0
+            <strong>cellgemma-gate</strong> · EvalOps &amp; Contract Firewall (Case Study:
+            google/cellgemma-e4b) · Apache 2.0
           </span>
-          <span>Static Marimo WASM ($0/month) · No GPU · No Backend · No PHI</span>
+          <span>
+            Static Marimo WASM ($0/month) · Research-Only Boundary · Zero Backend / Zero PHI
+          </span>
         </footer>
         """
     )
