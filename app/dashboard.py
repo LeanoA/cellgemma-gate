@@ -797,12 +797,39 @@ def _(active_payload, esc, mo, svg_icon):
     latencies_ms = [float(s["latency_ms"]) for s in seed_entries if s.get("latency_ms") is not None]
     vrams_mb = [float(s["peak_vram_mb"]) for s in seed_entries if s.get("peak_vram_mb") is not None]
 
+    top_base = (
+        active_payload.get("baseline_comparison", {}) if isinstance(active_payload, dict) else {}
+    )
+    stage2_n = int(
+        top_base.get(
+            "stage2_numeric_runs",
+            sum(
+                1
+                for r in runs_kpi
+                if (r.get("baseline_comparison") or {}).get("stage2_numeric_available") is True
+            ),
+        )
+    )
+    mean_prior_pct = top_base.get("mean_prior_only_pct")
+    if mean_prior_pct is None:
+        pvr_vals = []
+        for r in runs_kpi:
+            pvr_obj = (r.get("baseline_comparison") or {}).get("prior_vs_residual")
+            if isinstance(pvr_obj, dict) and "prior_only_pct" in pvr_obj:
+                pvr_vals.append(float(pvr_obj["prior_only_pct"]))
+        mean_prior_pct = round(sum(pvr_vals) / len(pvr_vals), 2) if pvr_vals else None
+
     mean_val_str = f"{sum(validities) / len(validities):.2f}%" if validities else "—"
     mean_lat_str = (
         f"{(sum(latencies_ms) / len(latencies_ms)) / 1000:.1f} s" if latencies_ms else "—"
     )
     peak_vram_str = f"{max(vrams_mb) / 1024:.2f} GB" if vrams_mb else "—"
     decoder_str = " · ".join(decoders) if decoders else "awaiting runs"
+    stage2_sub = (
+        f"Stage 2 numeric: {stage2_n}/{len(runs_kpi)} · Prior-only: {mean_prior_pct:.2f}%"
+        if mean_prior_pct is not None
+        else f"Stage 2 numeric: {stage2_n}/{len(runs_kpi)} · T4 4-bit"
+    )
 
     mo.Html(
         f"""
@@ -833,7 +860,7 @@ def _(active_payload, esc, mo, svg_icon):
               {svg_icon("clock", 15)}<span>Mean Latency / Peak VRAM</span>
             </div>
             <div class="cg-kpi-val">{esc(mean_lat_str)} / {esc(peak_vram_str)}</div>
-            <div class="cg-kpi-sub">Colab T4 4-bit measured telemetry</div>
+            <div class="cg-kpi-sub">{esc(stage2_sub)}</div>
           </article>
         </section>
         """
@@ -880,6 +907,8 @@ def _(active_payload, esc, mo, scenario_filter, status_pill, svg_icon):
     baseline_table_rows = []
     for run in runs:
         base = run.get("baseline_comparison", {})
+        pvr = base.get("prior_vs_residual") or {}
+        tgt_audit = pvr.get("target_gene_audit") or {}
         rank_label = extract_target_rank(run)
         stage2_flag = base.get("stage2_numeric_available", False)
         nonzero = base.get("mean_delta_nonzero_genes")
@@ -890,7 +919,16 @@ def _(active_payload, esc, mo, scenario_filter, status_pill, svg_icon):
         rank_esc = esc(rank_label)
         pear_esc = esc(fmt_opt(base.get("pearson_r_vs_mean_delta")))
         l2_esc = esc(fmt_opt(base.get("l2_ratio_vs_mean_delta"), "x"))
-        sign_esc = esc(fmt_opt(base.get("sign_agreement_pct"), "%"))
+        res_l2_esc = esc(fmt_opt(base.get("residual_l2_norm")))
+        prior_pct = pvr.get("prior_only_pct")
+        prior_esc = f"{float(prior_pct):.2f}%" if prior_pct is not None else "Pending Stage 2"
+        verdict_raw = tgt_audit.get("verdict")
+        if verdict_raw == "RESIDUAL_ACTIVE":
+            verdict_pill = '<span class="cg-pill cg-pill-sage">RESIDUAL_ACTIVE</span>'
+        elif verdict_raw == "PRIOR_ONLY_ABSTAIN":
+            verdict_pill = '<span class="cg-pill cg-pill-blush">PRIOR_ONLY_ABSTAIN</span>'
+        else:
+            verdict_pill = '<span class="cg-pill cg-pill-butter">STAGE 1 ONLY</span>'
         stage2_pill = status_pill("PASS" if stage2_flag else "WARN")
 
         baseline_table_rows.append(
@@ -903,11 +941,13 @@ def _(active_payload, esc, mo, scenario_filter, status_pill, svg_icon):
               <td data-label="Target (Rank)">
                 <strong>{tgt_esc}</strong> <span class="cg-code">{rank_esc}</span>
               </td>
-              <td data-label="Baseline Non-Zero Genes" class="cg-num">{esc(nonzero_str)}</td>
+              <td data-label="Baseline Non-Zero" class="cg-num">{esc(nonzero_str)}</td>
               <td data-label="Stage 2 Numeric">{stage2_pill}</td>
               <td data-label="Pearson r" class="cg-num">{pear_esc}</td>
               <td data-label="L2 Ratio" class="cg-num">{l2_esc}</td>
-              <td data-label="Sign Agreement" class="cg-num">{sign_esc}</td>
+              <td data-label="Residual L2" class="cg-num">{res_l2_esc}</td>
+              <td data-label="Prior-Only %" class="cg-num">{esc(prior_esc)}</td>
+              <td data-label="Target Signal">{verdict_pill}</td>
             </tr>
             """
         )
@@ -930,7 +970,9 @@ def _(active_payload, esc, mo, scenario_filter, status_pill, svg_icon):
                 <th>Stage 2 Numeric</th>
                 <th class="cg-num">Pearson r</th>
                 <th class="cg-num">L2 Ratio</th>
-                <th class="cg-num">Sign Agreement</th>
+                <th class="cg-num">Residual L2</th>
+                <th class="cg-num">Prior-Only %</th>
+                <th>Target Signal</th>
               </tr>
             </thead>
             <tbody>{"".join(baseline_table_rows)}</tbody>
@@ -939,6 +981,77 @@ def _(active_payload, esc, mo, scenario_filter, status_pill, svg_icon):
         """
         if baseline_table_rows
         else empty_baseline_msg
+    )
+
+    sens_pairs = (
+        active_payload.get("sensitivity_comparisons", [])
+        if isinstance(active_payload, dict)
+        else []
+    )
+    sens_rows = []
+    for pair in sens_pairs:
+        p_delta = pair.get("prior_only_pct_delta")
+        p_delta_str = f"{float(p_delta):+.2f} pp" if p_delta is not None else "—"
+        sens_rows.append(
+            f"""
+            <tr>
+              <td data-label="Pair Group">
+                <span class="cg-pill cg-pill-lilac">{esc(pair.get("pair_group", "—"))}</span>
+              </td>
+              <td data-label="Comparison">
+                <code>{esc(pair.get("baseline_scenario_id", "—"))}</code> →
+                <code>{esc(pair.get("variant_scenario_id", "—"))}</code>
+              </td>
+              <td data-label="Expected">{esc(pair.get("expected_direction", "—"))}</td>
+              <td data-label="Signed Jaccard" class="cg-num">
+                {float(pair.get("signed_jaccard", 0.0)):.4f}
+              </td>
+              <td data-label="Sign Flip %" class="cg-num">
+                {float(pair.get("shared_gene_sign_flip_pct", 0.0)):.2f}%
+              </td>
+              <td data-label="Prior Δ" class="cg-num">{esc(p_delta_str)}</td>
+              <td data-label="Status">{status_pill(pair.get("status", "UNKNOWN"))}</td>
+              <td data-label="Finding">{esc(pair.get("finding", ""))}</td>
+            </tr>
+            """
+        )
+
+    sensitivity_html = (
+        f"""
+        <div tabindex="0" role="region" aria-labelledby="sensitivity-heading"
+             class="cg-table-wrap">
+          <table class="cg-table">
+            <thead>
+              <tr>
+                <th>Pair Group</th>
+                <th>Baseline → Variant</th>
+                <th>Expected</th>
+                <th class="cg-num">Signed Jaccard</th>
+                <th class="cg-num">Sign Flip %</th>
+                <th class="cg-num">Prior Δ</th>
+                <th>Status</th>
+                <th>Finding</th>
+              </tr>
+            </thead>
+            <tbody>{"".join(sens_rows)}</tbody>
+          </table>
+        </div>
+        """
+        if sens_rows
+        else """
+        <div class="cg-banner cg-banner-butter">
+          <div class="cg-banner-main">
+            <span>
+              <strong>Ready for Colab Sensitivity Run:</strong> Re-run
+              <code>notebooks/CellGemma_Evaluation_Gate.ipynb</code> with
+              <code>EVAL_PROFILE="sensitivity"</code> to populate the 4 counterfactual pairs
+              (<code>smiles_invariance</code>, <code>dose_contrast</code>,
+              <code>drug_contrast</code> with <code>NF1 #109</code>, and
+              <code>gene_contrast</code> with <code>GAPDH #60</code>).
+            </span>
+          </div>
+        </div>
+        """
     )
 
     truncation_svg = """
@@ -1019,6 +1132,19 @@ def _(active_payload, esc, mo, scenario_filter, status_pill, svg_icon):
           </div>
 
           {baseline_table_html}
+
+          <div class="cg-panel">
+            <h3 id="sensitivity-heading" class="cg-h3">
+              Counterfactual Input Sensitivity &amp; Equivalency Pairs
+            </h3>
+            <p class="cg-prose">
+              Tests whether CellGemma responds selectively to real perturbation changes
+              (<code>dose_contrast</code>, <code>drug_contrast</code>, <code>gene_contrast</code>)
+              while holding invariance on chemically identical inputs
+              (<code>smiles_invariance</code>: Kekulé vs. aromatic Panobinostat).
+            </p>
+            <div style="margin-top: 0.65rem;">{sensitivity_html}</div>
+          </div>
         </div>
         """
     )
@@ -1073,12 +1199,19 @@ def _(active_payload, esc, mo, scenario_filter, status_pill, svg_icon):
             down_c = esc(seed.get("down_count", "—"))
             val_c = esc(seed.get("syntactic_validity_pct", "—"))
             inv_c = esc(seed.get("invalid_token_count", "—"))
+            tok_c = esc(seed.get("tokens_generated", "—"))
+            cap_badge = (
+                ' <span class="cg-pill cg-pill-butter">cap</span>'
+                if seed.get("hit_max_tokens")
+                else ""
+            )
             seed_rows.append(
                 f"""
                 <tr>
                   <td data-label="Scenario"><code>{esc(sid)}</code></td>
                   <td data-label="Seed" class="cg-num">{esc(seed.get("seed", "—"))}</td>
                   <td data-label="Up / Down" class="cg-num">+{up_c} / -{down_c}</td>
+                  <td data-label="Tokens" class="cg-num">{tok_c}{cap_badge}</td>
                   <td data-label="Validity" class="cg-num">{val_c}%</td>
                   <td data-label="Invalid Tokens" class="cg-num">{inv_c}</td>
                   <td data-label="Latency" class="cg-num">{esc(lat_s)}</td>
@@ -1123,6 +1256,7 @@ def _(active_payload, esc, mo, scenario_filter, status_pill, svg_icon):
                 <th>Scenario</th>
                 <th class="cg-num">Seed</th>
                 <th class="cg-num">Up / Down</th>
+                <th class="cg-num">Tokens</th>
                 <th class="cg-num">Validity</th>
                 <th class="cg-num">Invalid</th>
                 <th class="cg-num">Latency</th>
