@@ -28,7 +28,14 @@ License: Apache 2.0 | Python 3.12+ | Scope: Strictly Preclinical / Research Only
   - Enforces `<bos><|turn>user\n{prompt}<turn|>\n<|turn>model\n` (`transformers`, `add_special_tokens=False`) and raw `/completion` (`llama.cpp`, `stop: ["<turn|>"]`).
   - Flags stock `convert_hf_to_gguf.py` conversions that mark CellGemma's ~20K added gene tokens as `NORMAL (1)` instead of `USER_DEFINED (4)`.
   - Blocks Stage 2 `ExpressionDecoder` execution on dataset mismatches, bulk RNA-seq assays, and truncated prefixes missing original `total_up_count` / `total_down_count`, while warning on tail sign-flipping thresholds (`tahoe` rank `167`, `k562` rank `62`).
-- **GPU Results Cache (`cache/results_cache.json`):** Intentionally not pre-populated with synthetic/mocked numbers. Run `notebooks/CellGemma_Evaluation_Gate.ipynb` on Google Colab (T4/L4) or a local GPU backend and validate with `uv run cellgemma-gate validate-cache cache/results_cache.json`.
+- **Measured Colab GPU Runs (`cache/results_cache.json`, `transformers-bnb-4bit`, `temperature=0.7`, `top_k=64`, `top_p=0.95`, 3 seeds `42/43/44`):** Validated via `uv run cellgemma-gate validate-cache cache/results_cache.json` (`_generated=true`, paired with `mean_delta_global.json`):
+
+  | Scenario | Decoder | Target Visibility (`<=1,000`) | Syntactic Validity | Pairwise Jaccard | Mean Latency | Peak VRAM |
+  | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+  | `tahoe_panobinostat_0.5uM_cell0` | `tahoe` | `EGFR` rank `#2,062` (`WARN`) | `100.0%` (`0` invalid) | `0.6137` | `352.4 s` | `11,126.39 MB` |
+  | `k562_myc_knockdown_cell0` | `k562` | `MYC` rank `#1,267` (`WARN`) | `99.87%` (`1` invalid/seed) | `0.4831` | `267.1 s` | `11,410.77 MB` |
+
+  Note: `transformers-bnb-4bit` is flagged `WARN` (`decoder.quantization_safety`) until paired against a full `BF16` L4/A100 reference run (`stage2_numeric_available: false` in Stage 1 token runs). Reproduce or re-run in [`notebooks/CellGemma_Evaluation_Gate.ipynb`](notebooks/CellGemma_Evaluation_Gate.ipynb).
 
 ---
 
