@@ -1,7 +1,7 @@
 [project]
 name = "cellgemma-gate"
 version = "0.1.0"
-description = "Preclinical EvalOps, Contract Guard & Serverless Explorer for google/cellgemma-e4b"
+description = "Flight recorder, contract firewall & EvalOps reference harness for specialized open models (Case Study: google/cellgemma-e4b)"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }

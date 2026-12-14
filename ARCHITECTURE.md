@@ -1,23 +1,28 @@
 # Architecture: cellgemma-gate
 
-**Preclinical EvalOps, Contract Guard & Serverless Explorer for `google/cellgemma-e4b`**
-License: Apache 2.0 | Target Profile: Forward Deployed Engineer (FDE) | Scope: Strictly Preclinical / Research Only
+**Flight Recorder, Contract Firewall & EvalOps Reference Pattern for Specialized Open Models**
+Reference Case Study #1: `google/cellgemma-e4b` (Gemma Ecosystem) | License: Apache 2.0 | Regulatory Boundary: Strictly Preclinical / Research Only
 
 ---
 
-## 1. Problem Statement & Product Positioning
+## 1. Problem Statement & Transferable EvalOps Pattern
 
-`google/cellgemma-e4b` (Gemma 4 E4B architecture, 8B total / 4.5B effective parameters) is a strictly non-conversational biological foundation model that predicts residual differentially expressed genes (`+GENE` / `-GENE`) relative to a dataset-wide mean-shift baseline.
+Specialized, non-conversational open models break silently when routed through generic LLM wrappers or AI coding agents:
 
-Unlike general-purpose Gemma 4 chat models served seamlessly behind OpenAI-compatible `/v1/chat/completions` endpoints, CellGemma fails silently under standard local LLM workflows:
+- **Endpoint & template drift:** Sending prompts to `/v1/chat/completions`, adding system prompts, omitting model-specific turn markers, or injecting reasoning tokens (`<|think|>`) causes silent degradation rather than clean HTTP errors.
+- **Tokenizer & quantization parity drift:** Custom vocabulary additions (such as CellGemma's 20,256 added gene symbols) fragment into BPE subwords if GGUF conversion marks them `NORMAL` instead of `USER_DEFINED`, while aggressive quantization drops downstream accuracy or corrupts sensitive embedding layers (`per_layer_*` / `embed*`).
+- **Silent input truncation & downstream domain mismatch:** Fixed prompt windows drop low-ranked targets before generation begins, and downstream decoders fail silently when fed mismatched assays or truncated prefixes.
+- **Agent context bloat:** Returning raw 8,192-token model dumps into an agent's context window wastes tokens and obscures deterministic pass/fail signals.
+
+**Reference Case Study #1 (`google/cellgemma-e4b`):** `google/cellgemma-e4b` (Gemma 4 E4B architecture, 8B total / 4.5B effective parameters) is a strictly non-conversational model that predicts residual differentially expressed genes (`+GENE` / `-GENE`) relative to a dataset-wide mean-shift baseline. Specific failure modes documented in community audits include:
 
 - **Chat endpoint & template breakage:** Using `/v1/chat`, omitting Gemma 4 turn markers (`<|turn>user\n...<turn|>\n<|turn>model\n`), adding a system prompt, or inserting `<|think|>` degrades predictions or causes unidirectional collapse.
 - **GGUF / `llama.cpp` BPE tokenization bug:** CellGemma adds 20,256 human protein-coding gene tokens (~282,240 total vocab). 20,096 of these cannot be reached by standard BPE merges. Stock `convert_hf_to_gguf.py` marks them as normal tokens instead of `USER_DEFINED`, silently fragmenting gene symbols into subwords (e.g., inflating a 4,484-token prompt to 7,272 tokens) and producing invalid outputs.
-- **Top-1,000 input truncation:** `Source:` accepts only the top 1,000 positively expressed genes. In the default `tahoe` control cell (`cell_idx=0`), therapeutic target `EGFR` ranks #1,835 and is silently dropped from the prompt.
+- **Top-1,000 input truncation:** `Source:` accepts only the top 1,000 positively expressed genes. In the default `tahoe` control cell (`cell_idx=0`), therapeutic target `EGFR` ranks #1,835 (`#2,062` in official `controls_sample.json`) and is silently dropped from the prompt.
 - **Stage 2 ExpressionDecoder pitfalls:** Dataset-specific MLP decoders do not transfer across assays/normalizations (e.g., bulk RNA-seq vs. single-cell pseudobulk), break when fed truncated gene lists without preserving total up/down counts, and exhibit sign-flipping sensitivity near list tails.
 - **Quantization & stochastic drift:** Default evaluation uses `do_sample=True`, `temperature=0.7`, `top_k=64`, `top_p=0.95`. Compression to `Q4_K_M` reduces disk size by 56.1% (`15.48 GB -> 6.80 GB`) while keeping 100% syntactic DEG validity, yet loses `-10.50` percentage points in measured accuracy. In Apple MLX quantization, quantizing Gemma 4 Per-Layer Embeddings (`per_layer_*`) or `embed*` can produce garbage outputs unless kept in `bf16`.
 
-**Solution:** `cellgemma-gate` is an open-source Evaluation Gate CLI + Agent Skill (`SKILL.md`) + Zero-Cost Static Dashboard (Marimo HTML-WASM) that acts as a context firewall and contract enforcer between general-purpose agents (Pi / OpenCode + Gemma 4 IT or Gemini) and `google/cellgemma-e4b`.
+**Solution:** `cellgemma-gate` packages a reusable **Flight Recorder + Contract Firewall + EvalOps Harness** (CLI + Agent Skill `SKILL.md` + `$0/month` Marimo HTML-WASM Explorer) that sits between general-purpose agents (Pi, OpenCode, Gemini) and specialized open models—starting with `google/cellgemma-e4b` for the Google Gemma community.
 
 ---
 

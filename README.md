@@ -1,18 +1,34 @@
 # cellgemma-gate
 
-**Preclinical EvalOps, Contract Guard & Serverless Explorer for `google/cellgemma-e4b`**
-License: Apache 2.0 | Python 3.12+ | Scope: Strictly Preclinical / Research Only
+**Flight Recorder, Contract Firewall & EvalOps Reference Harness for Specialized Open Models**
+Reference Case Study #1: `google/cellgemma-e4b` (Gemma Open-Model Ecosystem) | License: Apache 2.0 | Python 3.12+
 Live Explorer: [https://leanoa.github.io/cellgemma-gate/](https://leanoa.github.io/cellgemma-gate/)
 
-`cellgemma-gate` is a lightweight CLI, portable Agent Skill (`.agents/skills/cellgemma-gate/SKILL.md`), and zero-cost Marimo HTML-WASM explorer that acts as a **context firewall and contract enforcer** around `google/cellgemma-e4b`.
+Specialized, non-conversational open models fail silently under generic LLM tooling (`/v1/chat/completions`, stock GGUF BPE conversion, silent input truncation, unbenchmarked quantization, and raw 8k-token dumps flooding agent context windows).
+
+`cellgemma-gate` demonstrates a transferable **EvalOps, contract-enforcement, and flight-recorder architecture** built for AI agents and open-model ecosystems (including the Google Gemma community), using `google/cellgemma-e4b` as an empirical end-to-end case study.
 
 ---
 
-## Scope & Non-Goals
+## Transferable Architecture Pattern
+
+Although Case Study #1 targets `google/cellgemma-e4b`, every layer isolates a reusable systems responsibility:
+
+| Layer | Reusable EvalOps Pattern | Case Study #1 (`google/cellgemma-e4b`) |
+| :--- | :--- | :--- |
+| **Input & Policy Firewall** | Enforces sandboxed read-only paths and active regulatory/PII blocks in code (`safety_gate.py`) | Rejects `.vcf`/`.fastq`/`.bam`/`.cram`/`.gvcf`/`.sam`/`.bcf`, PHI, and clinical/dosing prompts (FDA Jan 2026 CDS boundary) |
+| **I/O & Tokenizer Contract Guard** | Verifies exact non-chat prompt formatting, serving endpoint rules, BPE vs. special-token parity, and input window truncation (`contract_guard.py`) | Enforces verbatim 5-part preamble, `<turn|>` wrapping, `add_special_tokens=False` / raw `/completion`, `USER_DEFINED` gene token parity, and Top-1,000 `Source:` rank check |
+| **Post-Inference & Quantization Auditor** | Blocks out-of-domain downstream decoders, detects silent degradation/tail sensitivity, and pairs runs against baselines (`decoder_audit.py`) | Restricts Stage 2 `ExpressionDecoder` to `tahoe`/`k562`, checks truncated prefixes, warns on `bnb-4bit`/PLE risk, and pairs `mean_delta_global.json` |
+| **Flight Recorder & Context Firewall** | Persists `_generated=true` provenance + multi-seed stability and emits `<4 KB` JSON `GateReport` summaries via CLI + `SKILL.md` (`provenance.py`, `cli.py`) | Compacts 8,192-token dumps into deterministic CLI gates (`uv run cellgemma-gate ... --json`) consumable by Pi, OpenCode, or Gemini agents |
+| **Zero-Cost Static Explorer** | Publishes an offline/WASM inspection UI reading only cached telemetry (`app/dashboard.py`) | `$0/month` Marimo HTML-WASM explorer deployed on GitHub Pages reading `cache/results_cache.json` |
+
+---
+
+## Scope & Regulatory Boundary (Case Study #1)
 
 | Dimension | In Scope (v1.0) | Out of Scope (Actively Blocked) |
 | :--- | :--- | :--- |
-| **Regulatory Boundary** | Strictly preclinical / research evaluations using public controls (`controls_sample.json`, `kg_sentences.json`) | Clinical decision support, N-of-1 patient guidance, dosing recommendations, PHI (FDA Jan 2026 CDS Guidance) |
+| **Regulatory Boundary** | Strictly preclinical / research-only evaluations using public controls (`controls_sample.json`, `kg_sentences.json`) | Clinical decision support, N-of-1 patient guidance, dosing recommendations, PHI (FDA Jan 2026 CDS Guidance) |
 | **Input Data** | Public `tahoe` & `k562` assets strictly inside `sandbox_data/` | `.vcf`, `.fastq`, `.fq`, `.bam`, `.cram`, `.gvcf`, `.sam`, `.bcf`, path traversal, DrugBank / ChEMBL CC-BY-SA / MedDRA |
 | **Prompt & Serving** | Exact 5-part prompt, verbatim preamble, Gemma 4 `<turn|>` wrapping, `add_special_tokens=False`, raw `/completion` | `/v1/chat/completions`, system prompts, `<|think|>`, conversational chat wrappers, game mechanics |
 | **Stage 2 Decoders** | `tahoe` and `k562` pseudobulk `ExpressionDecoder` checks + `mean_delta_global.json` baseline pairing | Bulk RNA-seq transfer, truncated prefixes without total up/down counts, quantizing Gemma 4 PLE (`per_layer_*`) |
@@ -22,7 +38,7 @@ Live Explorer: [https://leanoa.github.io/cellgemma-gate/](https://leanoa.github.
 
 ## Verified Findings (Measured & Reference)
 
-- **Official `controls_sample.json` Top-1,000 Truncation (`tahoe cell_idx=0`):** Verified locally with `cellgemma-gate check-target` against the downloaded `google/cellgemma-e4b` asset (`sha256: 3b8508d7...`, `7,723` expressed genes):
+- **Silent Input Window Truncation (`tahoe cell_idx=0`):** Verified locally with `cellgemma-gate check-target` against the downloaded `google/cellgemma-e4b` `controls_sample.json` (`sha256: 3b8508d7...`, `7,723` expressed genes):
   - `NF1` ranks **`#109`** (`PASS`, visible in `Source:`).
   - `EGFR` ranks **`#2,062`** (`FAIL`, silently dropped from the Top-1,000 `Source:` window; `#1,835` under `cellgemma-measured` tie order).
 - **Contract & Tokenizer Traps Prevented:**
@@ -36,7 +52,7 @@ Live Explorer: [https://leanoa.github.io/cellgemma-gate/](https://leanoa.github.
   | `tahoe_panobinostat_0.5uM_cell0` | `tahoe` | `EGFR` rank `#2,062` (`WARN`) | `100.0%` (`0` invalid) | `0.6137` | `352.4 s` | `11,126.39 MB` |
   | `k562_myc_knockdown_cell0` | `k562` | `MYC` rank `#1,267` (`WARN`) | `99.87%` (`1` invalid/seed) | `0.4831` | `267.1 s` | `11,410.77 MB` |
 
-  Note: `transformers-bnb-4bit` is flagged `WARN` (`decoder.quantization_safety`) until paired against a full `BF16` L4/A100 reference run (`stage2_numeric_available: false` in Stage 1 token runs). Reproduce or re-run in [`notebooks/CellGemma_Evaluation_Gate.ipynb`](notebooks/CellGemma_Evaluation_Gate.ipynb).
+  Note: `transformers-bnb-4bit` is flagged `WARN` (`decoder.quantization_safety`) until paired against a full `BF16` L4/A100 reference run (`stage2_numeric_available: false` in Stage 1 token runs). Reproduce or re-run in [`notebooks/CellGemma_Evaluation_Gate.ipynb`](notebooks/CellGemma_Evaluation_Gate.ipynb) (formatted for the `google-gemma/cookbook` community).
 
 ---
 
@@ -71,4 +87,4 @@ touch dist/.nojekyll
 
 ### Portable Agent Skill
 
-Agents supporting the Agent Skills specification (Pi, OpenCode, Claude Code) can load `.agents/skills/cellgemma-gate/SKILL.md` to invoke `cellgemma-gate` as a compact context firewall without ingesting raw 8,192-token gene dumps.
+Agents supporting the Agent Skills specification (Pi, OpenCode, Claude Code, Gemini) can load `.agents/skills/cellgemma-gate/SKILL.md` to invoke `cellgemma-gate` as a compact context firewall without ingesting raw 8,192-token dumps.
