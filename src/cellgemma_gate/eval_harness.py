@@ -8,6 +8,7 @@ import time
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from cellgemma_gate.contract_guard import (
@@ -22,8 +23,14 @@ from cellgemma_gate.contract_guard import (
     wrap_gemma4_turn,
 )
 from cellgemma_gate.decoder_audit import (
+    ExpressionDecoderModel,
+    Stage2Reconstruction,
+    audit_prior_vs_residual,
     audit_quantization_safety,
     compare_with_mean_delta_baseline,
+    detect_sign_flip_sensitivity,
+    load_expression_decoder,
+    reconstruct_stage2_expression,
     validate_decoder_match,
 )
 from cellgemma_gate.provenance import (
@@ -36,6 +43,8 @@ from cellgemma_gate.provenance import (
 from cellgemma_gate.safety_gate import validate_text_safety
 
 PANOBINOSTAT_SMILES = "CC1=C(C2=CC=CC=C2N1)CCNCC3=CC=C(C=C3)C=CC(=O)NO"
+PANOBINOSTAT_AROMATIC_SMILES = "Cc1[nH]c2ccccc2c1CCNCc1ccc(C=CC(=O)NO)cc1"
+TRAMETINIB_SMILES = "Cc1c2c(c(Nc3ccc(cc3F)I)n(C)c1=O)c(=O)n(C4CC4)c(=O)n2-c5cccc(c5)NC(=O)C"
 DISALLOWED_CACHE_RUNTIMES: frozenset[str] = frozenset(
     {"mock", "fake", "stub", "synthetic", "interpolated", "fabricated"}
 )
@@ -105,6 +114,9 @@ class EvalScenario:
     target_gene: str | None = None
     cell_idx: int = 0
     assay_type: str = "single_cell_pseudobulk"
+    pair_group: str | None = None
+    baseline_scenario_id: str | None = None
+    expected_direction: Literal["invariant", "responsive"] | None = None
 
 
 HttpPostFn = Callable[[str, dict[str, Any]], dict[str, Any]]
@@ -385,6 +397,116 @@ def build_curated_scenarios(
     return scenarios
 
 
+def load_stage2_decoders(decoders_root: str | Path) -> dict[str, ExpressionDecoderModel]:
+    """Load available Stage 2 ExpressionDecoder weights (tahoe, k562) from decoders_root."""
+    root = Path(decoders_root)
+    loaded: dict[str, ExpressionDecoderModel] = {}
+    for decoder_name in ("tahoe", "k562"):
+        dec_dir = root / decoder_name
+        if (dec_dir / "config.json").exists() and (dec_dir / "model.safetensors").exists():
+            loaded[decoder_name] = load_expression_decoder(dec_dir)
+    return loaded
+
+
+def build_sensitivity_scenarios(
+    *,
+    controls_sample: Mapping[str, Any],
+    kg_sentences: Mapping[str, str],
+    mean_deltas: Mapping[str, Mapping[str, float]],
+    top_k_genes: int = DEFAULT_TOP_K_GENES,
+) -> list[EvalScenario]:
+    """Build curated baseline scenarios plus counterfactual input-sensitivity pairs."""
+    scenarios = build_curated_scenarios(
+        controls_sample=controls_sample,
+        kg_sentences=kg_sentences,
+        mean_deltas=mean_deltas,
+        top_k_genes=top_k_genes,
+    )
+
+    if "tahoe" in controls_sample and "tahoe" in mean_deltas:
+        tahoe = controls_sample["tahoe"]
+        tahoe_genes = [str(g).strip().upper() for g in tahoe["genes"]]
+        tahoe_expr = [float(v) for v in tahoe["cells"][0]["expression"]]
+        tahoe_md = {str(k).upper(): float(v) for k, v in mean_deltas["tahoe"].items()}
+
+        scenarios.extend(
+            [
+                EvalScenario(
+                    scenario_id="tahoe_panobinostat_0.5uM_smiles_aromatic_cell0",
+                    dataset="tahoe",
+                    decoder="tahoe",
+                    perturbation_text=build_tahoe_perturbation(
+                        "Panobinostat", PANOBINOSTAT_AROMATIC_SMILES, "0.5 uM"
+                    ),
+                    genes=tahoe_genes,
+                    ctrl_expr=tahoe_expr,
+                    mean_delta_global=tahoe_md,
+                    target_gene="EGFR",
+                    cell_idx=0,
+                    pair_group="smiles_invariance",
+                    baseline_scenario_id="tahoe_panobinostat_0.5uM_cell0",
+                    expected_direction="invariant",
+                ),
+                EvalScenario(
+                    scenario_id="tahoe_panobinostat_5.0uM_cell0",
+                    dataset="tahoe",
+                    decoder="tahoe",
+                    perturbation_text=build_tahoe_perturbation(
+                        "Panobinostat", PANOBINOSTAT_SMILES, "5.0 uM"
+                    ),
+                    genes=tahoe_genes,
+                    ctrl_expr=tahoe_expr,
+                    mean_delta_global=tahoe_md,
+                    target_gene="EGFR",
+                    cell_idx=0,
+                    pair_group="dose_contrast",
+                    baseline_scenario_id="tahoe_panobinostat_0.5uM_cell0",
+                    expected_direction="responsive",
+                ),
+                EvalScenario(
+                    scenario_id="tahoe_trametinib_0.5uM_cell0",
+                    dataset="tahoe",
+                    decoder="tahoe",
+                    perturbation_text=build_tahoe_perturbation(
+                        "Trametinib", TRAMETINIB_SMILES, "0.5 uM"
+                    ),
+                    genes=tahoe_genes,
+                    ctrl_expr=tahoe_expr,
+                    mean_delta_global=tahoe_md,
+                    target_gene="NF1",
+                    cell_idx=0,
+                    pair_group="drug_contrast",
+                    baseline_scenario_id="tahoe_panobinostat_0.5uM_cell0",
+                    expected_direction="responsive",
+                ),
+            ]
+        )
+
+    if "k562" in controls_sample and "k562" in mean_deltas and "GAPDH" in kg_sentences:
+        k562 = controls_sample["k562"]
+        k562_genes = [str(g).strip().upper() for g in k562["genes"]]
+        k562_expr = [float(v) for v in k562["cells"][0]["expression"]]
+        k562_md = {str(k).upper(): float(v) for k, v in mean_deltas["k562"].items()}
+        scenarios.append(
+            EvalScenario(
+                scenario_id="k562_gapdh_knockdown_cell0",
+                dataset="k562",
+                decoder="k562",
+                perturbation_text=build_k562_perturbation(kg_sentences["GAPDH"]),
+                genes=k562_genes,
+                ctrl_expr=k562_expr,
+                mean_delta_global=k562_md,
+                target_gene="GAPDH",
+                cell_idx=0,
+                pair_group="gene_contrast",
+                baseline_scenario_id="k562_myc_knockdown_cell0",
+                expected_direction="responsive",
+            )
+        )
+
+    return scenarios
+
+
 def _pairwise_jaccard(sets: Sequence[set[str]]) -> float:
     if len(sets) < 2:
         return 1.0 if sets else 0.0
@@ -396,6 +518,10 @@ def _pairwise_jaccard(sets: Sequence[set[str]]) -> float:
     return round(sum(scores) / len(scores), 4)
 
 
+def _signed_gene_set(up_genes: Sequence[str], down_genes: Sequence[str]) -> set[str]:
+    return {f"+{g}" for g in up_genes} | {f"-{g}" for g in down_genes}
+
+
 def evaluate_scenario(
     scenario: EvalScenario,
     *,
@@ -404,6 +530,7 @@ def evaluate_scenario(
     sampling: SamplingConfig = SamplingConfig(),
     top_k_genes: int = DEFAULT_TOP_K_GENES,
     stage2_predict: Callable[[list[str], list[str]], Sequence[float]] | None = None,
+    stage2_decoder: ExpressionDecoderModel | None = None,
 ) -> dict[str, Any]:
     """Run pre-inference gates and multi-seed evaluation for one curated scenario."""
     if not seeds:
@@ -465,6 +592,7 @@ def evaluate_scenario(
         ),
     ]
 
+    target_rank: int | None = None
     if scenario.target_gene:
         vis = check_target_rank(
             scenario.target_gene,
@@ -472,6 +600,7 @@ def evaluate_scenario(
             scenario.ctrl_expr,
             top_k=top_k_genes,
         )
+        target_rank = vis.rank
         gates.append(
             GateCheckItem(
                 id="biology.top_k_target_visibility",
@@ -491,36 +620,87 @@ def evaluate_scenario(
     seed_runs: list[dict[str, Any]] = []
     signed_sets: list[set[str]] = []
     last_pred_expr: list[float] | None = None
+    last_parsed: ParsedResidualOutput | None = None
+    last_reconstruction: Stage2Reconstruction | None = None
 
     for seed in seeds:
         out = backend.generate(wrapped, seed=seed, sampling=sampling)
         parsed = parse_residual_output(out.raw_text, valid_genes=valid_gene_set)
-        signed_tokens = {f"+{g}" for g in parsed.up_genes} | {f"-{g}" for g in parsed.down_genes}
+        signed_tokens = _signed_gene_set(parsed.up_genes, parsed.down_genes)
         signed_sets.append(signed_tokens)
+        last_parsed = parsed
         if stage2_predict is not None:
             last_pred_expr = [float(v) for v in stage2_predict(parsed.up_genes, parsed.down_genes)]
+        elif stage2_decoder is not None:
+            last_reconstruction = reconstruct_stage2_expression(
+                up_genes=parsed.up_genes,
+                down_genes=parsed.down_genes,
+                genes=scenario.genes,
+                ctrl_expr=scenario.ctrl_expr,
+                mean_delta_global=scenario.mean_delta_global,
+                decoder=stage2_decoder,
+            )
+            last_pred_expr = last_reconstruction.pred_expr
         seed_runs.append(
             {
                 "seed": seed,
                 "up_count": len(parsed.up_genes),
                 "down_count": len(parsed.down_genes),
+                "up_genes": parsed.up_genes,
+                "down_genes": parsed.down_genes,
                 "invalid_token_count": len(parsed.invalid_tokens),
                 "syntactic_validity_pct": parsed.syntactic_validity_pct,
                 "latency_ms": out.latency_ms,
                 "peak_vram_mb": out.peak_vram_mb,
                 "tokens_generated": out.tokens_generated,
+                "hit_max_tokens": out.tokens_generated >= sampling.max_new_tokens,
             }
         )
 
-    if last_pred_expr is not None:
-        baseline_comp: dict[str, Any] = compare_with_mean_delta_baseline(
-            scenario.genes,
-            scenario.ctrl_expr,
-            last_pred_expr,
-            scenario.mean_delta_global,
+    if last_reconstruction is not None:
+        flip_res = detect_sign_flip_sensitivity(
+            scenario.decoder,
+            last_reconstruction.sign_flip_items,
+            list_length=len(last_reconstruction.sign_flip_items),
+        )
+        gates.append(
+            GateCheckItem(
+                id="decoder.sign_flip_sensitivity",
+                category="decoder",
+                status=flip_res.status,
+                measured={
+                    "emitted_count": len(last_reconstruction.sign_flip_items),
+                    "warnings": len(flip_res.warnings),
+                },
+                threshold="0 unclamped sign flips / reliable tail",
+                remediation="; ".join(flip_res.warnings),
+            )
+        )
+
+    nonzero_md = sum(1 for v in scenario.mean_delta_global.values() if abs(v) > 1e-9)
+    if last_pred_expr is not None and last_parsed is not None:
+        baseline_comp: dict[str, Any] = dict(
+            compare_with_mean_delta_baseline(
+                scenario.genes,
+                scenario.ctrl_expr,
+                last_pred_expr,
+                scenario.mean_delta_global,
+            )
+        )
+        baseline_comp["mean_delta_global_present"] = True
+        baseline_comp["mean_delta_nonzero_genes"] = nonzero_md
+        baseline_comp["stage2_numeric_available"] = True
+        baseline_comp["prior_vs_residual"] = audit_prior_vs_residual(
+            genes=scenario.genes,
+            ctrl_expr=scenario.ctrl_expr,
+            pred_expr=last_pred_expr,
+            mean_delta_global=scenario.mean_delta_global,
+            up_genes=last_parsed.up_genes,
+            down_genes=last_parsed.down_genes,
+            target_gene=scenario.target_gene,
+            target_rank=target_rank,
         )
     else:
-        nonzero_md = sum(1 for v in scenario.mean_delta_global.values() if abs(v) > 1e-9)
         baseline_comp = {
             "mean_delta_global_present": True,
             "mean_delta_nonzero_genes": nonzero_md,
@@ -539,7 +719,7 @@ def evaluate_scenario(
     )
     summary = GateSummary.from_gates(gates)
 
-    return {
+    run_payload: dict[str, Any] = {
         "scenario_id": scenario.scenario_id,
         "dataset": scenario.dataset,
         "decoder": scenario.decoder,
@@ -559,6 +739,99 @@ def evaluate_scenario(
         },
         "baseline_comparison": baseline_comp,
     }
+    if scenario.pair_group:
+        run_payload["sensitivity_pair"] = {
+            "pair_group": scenario.pair_group,
+            "baseline_scenario_id": scenario.baseline_scenario_id,
+            "expected_direction": scenario.expected_direction,
+        }
+    return run_payload
+
+
+def _collect_run_gene_sets(run: Mapping[str, Any]) -> tuple[set[str], dict[str, int]]:
+    signed: set[str] = set()
+    signs: dict[str, int] = {}
+    for seed in run.get("seeds", []):
+        for g in seed.get("up_genes", []):
+            gu = str(g).strip().upper()
+            signed.add(f"+{gu}")
+            signs.setdefault(gu, 1)
+        for g in seed.get("down_genes", []):
+            gu = str(g).strip().upper()
+            signed.add(f"-{gu}")
+            signs.setdefault(gu, -1)
+    return signed, signs
+
+
+def compare_sensitivity_pairs(runs: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Compare counterfactual/invariance scenarios against their paired baseline run."""
+    by_id = {str(r.get("scenario_id")): r for r in runs if r.get("scenario_id")}
+    comparisons: list[dict[str, Any]] = []
+
+    for run in runs:
+        pair = run.get("sensitivity_pair")
+        if not isinstance(pair, Mapping):
+            continue
+        base_id = str(pair.get("baseline_scenario_id") or "")
+        base_run = by_id.get(base_id)
+        if base_run is None:
+            continue
+
+        base_signed, base_signs = _collect_run_gene_sets(base_run)
+        var_signed, var_signs = _collect_run_gene_sets(run)
+        union = base_signed | var_signed
+        signed_jaccard = round(len(base_signed & var_signed) / len(union), 4) if union else 1.0
+
+        common_genes = set(base_signs) & set(var_signs)
+        sign_flips = sum(1 for g in common_genes if base_signs[g] != var_signs[g])
+        sign_flip_pct = round(100.0 * sign_flips / len(common_genes), 2) if common_genes else 0.0
+
+        base_pvr = (base_run.get("baseline_comparison") or {}).get("prior_vs_residual") or {}
+        var_pvr = (run.get("baseline_comparison") or {}).get("prior_vs_residual") or {}
+        prior_delta = (
+            round(float(var_pvr["prior_only_pct"]) - float(base_pvr["prior_only_pct"]), 2)
+            if "prior_only_pct" in base_pvr and "prior_only_pct" in var_pvr
+            else None
+        )
+
+        expected = str(pair.get("expected_direction") or "responsive")
+        if expected == "invariant":
+            if signed_jaccard < 0.70 or sign_flip_pct > 5.0:
+                status = "WARN"
+                finding = (
+                    f"Equivalent input drifted (Jaccard={signed_jaccard:.4f}, "
+                    f"sign_flip={sign_flip_pct:.2f}%)."
+                )
+            else:
+                status = "PASS"
+                finding = f"Input invariance held (Jaccard={signed_jaccard:.4f})."
+        else:
+            if signed_jaccard > 0.85:
+                status = "WARN"
+                finding = (
+                    f"Output nearly unchanged despite perturbation shift "
+                    f"(Jaccard={signed_jaccard:.4f}); possible prior collapse."
+                )
+            else:
+                status = "PASS"
+                finding = f"Model shifted response cleanly (Jaccard={signed_jaccard:.4f})."
+
+        comparisons.append(
+            {
+                "pair_group": str(pair.get("pair_group")),
+                "baseline_scenario_id": base_id,
+                "variant_scenario_id": str(run.get("scenario_id")),
+                "expected_direction": expected,
+                "signed_jaccard": signed_jaccard,
+                "common_genes": len(common_genes),
+                "shared_gene_sign_flip_pct": sign_flip_pct,
+                "prior_only_pct_delta": prior_delta,
+                "status": status,
+                "finding": finding,
+            }
+        )
+
+    return comparisons
 
 
 @dataclass(frozen=True, slots=True)
@@ -575,10 +848,16 @@ def run_eval_suite(
     seeds: Sequence[int] = (42, 43, 44),
     sampling: SamplingConfig = SamplingConfig(),
     top_k_genes: int = DEFAULT_TOP_K_GENES,
+    stage2_decoders: Mapping[str, ExpressionDecoderModel] | None = None,
+    decoders_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Execute a suite of scenarios and produce the governed results_cache.json payload."""
     if not scenarios:
         raise ValueError("scenarios must be non-empty.")
+
+    resolved_decoders: dict[str, ExpressionDecoderModel] = dict(stage2_decoders or {})
+    if not resolved_decoders and decoders_root is not None:
+        resolved_decoders = load_stage2_decoders(decoders_root)
 
     runs = [
         evaluate_scenario(
@@ -587,6 +866,7 @@ def run_eval_suite(
             seeds=seeds,
             sampling=sampling,
             top_k_genes=top_k_genes,
+            stage2_decoder=resolved_decoders.get(sc.decoder),
         )
         for sc in scenarios
     ]
@@ -600,15 +880,36 @@ def run_eval_suite(
         top_k=sampling.top_k,
         top_p=sampling.top_p,
     )
-    return {
+    sensitivity_comparisons = compare_sensitivity_pairs(runs)
+    stage2_runs = sum(
+        1
+        for r in runs
+        if (r.get("baseline_comparison") or {}).get("stage2_numeric_available") is True
+    )
+    prior_pcts = [
+        float(r["baseline_comparison"]["prior_vs_residual"]["prior_only_pct"])
+        for r in runs
+        if isinstance((r.get("baseline_comparison") or {}).get("prior_vs_residual"), Mapping)
+        and "prior_only_pct" in r["baseline_comparison"]["prior_vs_residual"]
+    ]
+    top_baseline: dict[str, Any] = {
+        "mean_delta_global_paired_runs": len(runs),
+        "all_runs_paired_with_baseline": all(bool(r.get("baseline_comparison")) for r in runs),
+        "stage2_numeric_runs": stage2_runs,
+        "sensitivity_pair_count": len(sensitivity_comparisons),
+    }
+    if prior_pcts:
+        top_baseline["mean_prior_only_pct"] = round(sum(prior_pcts) / len(prior_pcts), 2)
+
+    payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "provenance": prov.to_dict(),
         "runs": runs,
-        "baseline_comparison": {
-            "mean_delta_global_paired_runs": len(runs),
-            "all_runs_paired_with_baseline": all(bool(r.get("baseline_comparison")) for r in runs),
-        },
+        "baseline_comparison": top_baseline,
     }
+    if sensitivity_comparisons:
+        payload["sensitivity_comparisons"] = sensitivity_comparisons
+    return payload
 
 
 def validate_results_cache_payload(
