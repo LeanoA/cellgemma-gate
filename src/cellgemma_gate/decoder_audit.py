@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
+import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
 SUPPORTED_DECODERS: frozenset[str] = frozenset({"tahoe", "k562"})
@@ -290,4 +293,272 @@ def compare_with_mean_delta_baseline(
         "sign_agreement_pct": round(sign_agreement_pct, 2),
         "residual_l2_norm": round(l2_residual, 6),
         "nonzero_residual_genes": sum(1 for r in residual_lfc if abs(r) > 1e-6),
+    }
+
+
+DEFAULT_TASK_ONE_HOT: tuple[float, ...] = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+
+
+@dataclass(frozen=True, slots=True)
+class _BatchNorm1dParams:
+    weight: list[float]
+    bias: list[float]
+    running_mean: list[float]
+    running_var: list[float]
+    eps: float = 1e-5
+
+    def apply(self, vec: Sequence[float]) -> list[float]:
+        out: list[float] = []
+        for val, w, b, mean, var in zip(
+            vec, self.weight, self.bias, self.running_mean, self.running_var, strict=True
+        ):
+            inv_std = 1.0 / math.sqrt(var + self.eps)
+            out.append(((val - mean) * inv_std) * w + b)
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class _LinearParams:
+    weight: list[list[float]]  # shape [out_dim, in_dim]
+    bias: list[float]
+
+    def apply(self, vec: Sequence[float], *, relu: bool) -> list[float]:
+        out: list[float] = []
+        for row, b in zip(self.weight, self.bias, strict=True):
+            acc = b + sum(w * x for w, x in zip(row, vec, strict=True))
+            if relu and acc < 0.0:
+                acc = 0.0
+            out.append(acc)
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class Stage2Reconstruction:
+    """Result of pure-Python Stage 2 ExpressionDecoder reconstruction."""
+
+    pred_expr: list[float]
+    baseline_expr: list[float]
+    residual_raw: list[float]
+    sign_flip_items: list[dict[str, Any]]
+
+
+def _read_safetensors_f32(path: Path) -> dict[str, tuple[list[int], list[float]]]:
+    raw = path.read_bytes()
+    if len(raw) < 8:
+        raise ValueError(f"Invalid safetensors file {path}: smaller than 8-byte header length.")
+    header_len = struct.unpack("<Q", raw[:8])[0]
+    if 8 + header_len > len(raw):
+        raise ValueError(f"Invalid safetensors header length in {path}.")
+    header = json.loads(raw[8 : 8 + header_len].decode("utf-8"))
+    body = raw[8 + header_len :]
+
+    tensors: dict[str, tuple[list[int], list[float]]] = {}
+    for name, info in header.items():
+        if name == "__metadata__" or not isinstance(info, Mapping):
+            continue
+        if info.get("dtype") != "F32":
+            continue
+        start, end = info["data_offsets"]
+        count = (end - start) // 4
+        vals = list(struct.unpack(f"<{count}f", body[start:end]))
+        tensors[name] = ([int(d) for d in info["shape"]], vals)
+    return tensors
+
+
+class ExpressionDecoderModel:
+    """Pure-Python inference wrapper matching CellGemma Stage 2 ExpressionDecoder."""
+
+    def __init__(
+        self,
+        *,
+        input_dim: int,
+        hidden_dims: Sequence[int],
+        bn: _BatchNorm1dParams,
+        linears: Sequence[_LinearParams],
+        max_exp_arg: float = 88.0,
+    ) -> None:
+        self.input_dim = input_dim
+        self.hidden_dims = list(hidden_dims)
+        self._bn = bn
+        self._linears = list(linears)
+        self.max_exp_arg = max_exp_arg
+
+    def predict_delta(self, features: Sequence[float], baseline_val: float) -> float:
+        """Predict one gene's raw expression delta given 12-dim features and baseline."""
+        if len(features) != self.input_dim:
+            raise ValueError(f"Expected {self.input_dim} decoder features, got {len(features)}.")
+        vec = self._bn.apply([*features, float(baseline_val)])
+        for idx, layer in enumerate(self._linears):
+            vec = layer.apply(vec, relu=(idx < len(self._linears) - 1))
+        x = vec[0]
+        eps = 1e-6
+        if x > 0.0:
+            return x + eps
+        ctrl_safe = float(baseline_val) - (eps if x >= 0.0 else -eps)
+        exp_term = min(x / ctrl_safe, self.max_exp_arg)
+        neg_delta = ctrl_safe * (math.exp(exp_term) - 1.0)
+        return neg_delta + eps
+
+
+def load_expression_decoder(decoder_dir: str | Path) -> ExpressionDecoderModel:
+    """Load CellGemma Stage 2 ExpressionDecoder from config.json + model.safetensors."""
+    root = Path(decoder_dir)
+    cfg = json.loads((root / "config.json").read_text(encoding="utf-8"))
+    input_dim = int(cfg["input_dim"])
+    hidden_dims = [int(h) for h in cfg["hidden_dims"]]
+    tensors = _read_safetensors_f32(root / "model.safetensors")
+
+    bn_prefix = "mlp.0" if "mlp.0.weight" in tensors else "bn0"
+    bn = _BatchNorm1dParams(
+        weight=tensors[f"{bn_prefix}.weight"][1],
+        bias=tensors[f"{bn_prefix}.bias"][1],
+        running_mean=tensors[f"{bn_prefix}.running_mean"][1],
+        running_var=tensors[f"{bn_prefix}.running_var"][1],
+    )
+
+    linears: list[_LinearParams] = []
+    # mlp.0 is BatchNorm1d, then [Linear, ReLU] pairs at odd indices 1, 3, ..., plus final Linear.
+    for layer_pos in range(len(hidden_dims) + 1):
+        tensor_idx = 1 + 2 * layer_pos
+        w_key = f"mlp.{tensor_idx}.weight"
+        b_key = f"mlp.{tensor_idx}.bias"
+        if w_key not in tensors or b_key not in tensors:
+            raise ValueError(f"Missing expected Stage 2 decoder weights {w_key!r} in {root}.")
+        shape, flat_w = tensors[w_key]
+        out_dim, in_dim = shape
+        rows = [flat_w[r * in_dim : (r + 1) * in_dim] for r in range(out_dim)]
+        linears.append(_LinearParams(weight=rows, bias=tensors[b_key][1]))
+
+    return ExpressionDecoderModel(
+        input_dim=input_dim,
+        hidden_dims=hidden_dims,
+        bn=bn,
+        linears=linears,
+    )
+
+
+def reconstruct_stage2_expression(
+    *,
+    up_genes: Sequence[str],
+    down_genes: Sequence[str],
+    genes: Sequence[str],
+    ctrl_expr: Sequence[float],
+    mean_delta_global: Mapping[str, float],
+    decoder: ExpressionDecoderModel,
+    task_one_hot: Sequence[float] = DEFAULT_TASK_ONE_HOT,
+) -> Stage2Reconstruction:
+    """Reconstruct full transcriptome expression from Stage 1 +/- genes and Stage 2 MLP."""
+    if len(genes) != len(ctrl_expr):
+        raise ValueError("genes and ctrl_expr must have equal length.")
+
+    md_upper = {str(k).strip().upper(): float(v) for k, v in mean_delta_global.items()}
+    gene_to_idx: dict[str, int] = {}
+    baseline_expr: list[float] = []
+    for idx, (gene, ctrl) in enumerate(zip(genes, ctrl_expr, strict=True)):
+        g_up = str(gene).strip().upper()
+        gene_to_idx[g_up] = idx
+        baseline_expr.append(max(0.0, float(ctrl) + md_upper.get(g_up, 0.0)))
+
+    residual_raw = [0.0] * len(genes)
+    sign_flip_items: list[dict[str, Any]] = []
+    up_clean = [str(g).strip().upper() for g in up_genes if str(g).strip().upper() in gene_to_idx]
+    down_clean = [
+        str(g).strip().upper() for g in down_genes if str(g).strip().upper() in gene_to_idx
+    ]
+    n_up = float(len(up_clean))
+    n_down = float(len(down_clean))
+    task_tail = [float(v) for v in task_one_hot]
+
+    for is_up, sign_int, g_list in ((1.0, 1, up_clean), (0.0, -1, down_clean)):
+        for rank, gene in enumerate(g_list):
+            idx = gene_to_idx[gene]
+            feats = [is_up, float(rank), n_up, n_down, *task_tail]
+            delta = decoder.predict_delta(feats, baseline_expr[idx])
+            residual_raw[idx] = delta
+            sign_flip_items.append({"gene": gene, "sign": sign_int, "rank": rank, "delta": delta})
+
+    pred_expr = [
+        max(0.0, base + res) for base, res in zip(baseline_expr, residual_raw, strict=True)
+    ]
+    return Stage2Reconstruction(
+        pred_expr=pred_expr,
+        baseline_expr=baseline_expr,
+        residual_raw=residual_raw,
+        sign_flip_items=sign_flip_items,
+    )
+
+
+def audit_prior_vs_residual(
+    *,
+    genes: Sequence[str],
+    ctrl_expr: Sequence[float],
+    pred_expr: Sequence[float],
+    mean_delta_global: Mapping[str, float],
+    up_genes: Sequence[str],
+    down_genes: Sequence[str],
+    target_gene: str | None = None,
+    target_rank: int | None = None,
+) -> dict[str, Any]:
+    """Quantify static mean_delta_global prior abstention vs. Stage 1-driven residual signal."""
+    if not (len(genes) == len(ctrl_expr) == len(pred_expr)):
+        raise ValueError("genes, ctrl_expr, and pred_expr must have equal length.")
+    if not genes:
+        raise ValueError("genes must be non-empty.")
+
+    md_upper = {str(k).strip().upper(): float(v) for k, v in mean_delta_global.items()}
+    named_set = {str(g).strip().upper() for g in up_genes} | {
+        str(g).strip().upper() for g in down_genes
+    }
+
+    baseline_lfc: list[float] = []
+    residual_b: list[float] = []
+    gene_index: dict[str, int] = {}
+
+    for idx, (gene, ctrl, pred) in enumerate(zip(genes, ctrl_expr, pred_expr, strict=True)):
+        g_up = str(gene).strip().upper()
+        gene_index[g_up] = idx
+        ctrl_f = float(ctrl)
+        pred_f = float(pred)
+        base_f = max(0.0, ctrl_f + md_upper.get(g_up, 0.0))
+        baseline_lfc.append(base_f - ctrl_f)
+        residual_b.append(pred_f - base_f)
+
+    total_genes = len(genes)
+    prior_only_count = sum(1 for b in residual_b if abs(b) <= 1e-6)
+    residual_active = total_genes - prior_only_count
+    l2_base = math.sqrt(sum(v * v for v in baseline_lfc))
+    l2_res = math.sqrt(sum(v * v for v in residual_b))
+
+    target_audit: dict[str, Any] | None = None
+    if target_gene:
+        tgt = target_gene.strip().upper()
+        t_idx = gene_index.get(tgt)
+        named_in_stage1 = tgt in named_set
+        specific_b = residual_b[t_idx] if t_idx is not None else 0.0
+        pred_lfc = (
+            (float(pred_expr[t_idx]) - float(ctrl_expr[t_idx])) if t_idx is not None else None
+        )
+        verdict = (
+            "RESIDUAL_ACTIVE" if named_in_stage1 or abs(specific_b) > 1e-6 else "PRIOR_ONLY_ABSTAIN"
+        )
+        target_audit = {
+            "target_gene": tgt,
+            "named_in_stage1": named_in_stage1,
+            "prior_mean_delta": round(md_upper.get(tgt, 0.0), 6),
+            "predicted_lfc": round(pred_lfc, 6) if pred_lfc is not None else None,
+            "specific_residual_b": round(specific_b, 6),
+            "verdict": verdict,
+            "source_window_rank": target_rank,
+        }
+
+    return {
+        "gene_count": total_genes,
+        "named_gene_count": len(named_set),
+        "prior_only_gene_count": prior_only_count,
+        "prior_only_pct": round(100.0 * prior_only_count / total_genes, 2),
+        "residual_active_gene_count": residual_active,
+        "baseline_l2_norm": round(l2_base, 6),
+        "residual_l2_norm": round(l2_res, 6),
+        "residual_to_baseline_l2_ratio": round(l2_res / l2_base, 6) if l2_base > 0.0 else None,
+        "target_gene_audit": target_audit,
     }

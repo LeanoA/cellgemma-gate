@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import json
+import struct
+from pathlib import Path
+
 import pytest
 
 from cellgemma_gate.decoder_audit import (
+    audit_prior_vs_residual,
     audit_quantization_safety,
     compare_with_mean_delta_baseline,
     detect_sign_flip_sensitivity,
+    load_expression_decoder,
+    reconstruct_stage2_expression,
     validate_decoder_match,
     validate_truncated_prefix_guard,
 )
@@ -133,3 +140,90 @@ def test_compare_with_mean_delta_baseline_computes_paired_metrics() -> None:
     assert metrics["l2_ratio_vs_mean_delta"] > 1.0
     assert metrics["residual_l2_norm"] > 0.0
     assert metrics["nonzero_residual_genes"] == 4
+
+
+def _write_synthetic_decoder(decoder_dir: Path) -> None:
+    decoder_dir.mkdir(parents=True, exist_ok=True)
+    (decoder_dir / "config.json").write_text(
+        json.dumps({"input_dim": 12, "hidden_dims": [4, 4]}), encoding="utf-8"
+    )
+    tensors: dict[str, tuple[str, list[int], list[float] | list[int]]] = {
+        "mlp.0.weight": ("F32", [13], [1.0] * 13),
+        "mlp.0.bias": ("F32", [13], [0.0] * 13),
+        "mlp.0.running_mean": ("F32", [13], [0.0] * 13),
+        "mlp.0.running_var": ("F32", [13], [1.0] * 13),
+        "mlp.1.weight": ("F32", [4, 13], [0.05] * (4 * 13)),
+        "mlp.1.bias": ("F32", [4], [0.1] * 4),
+        "mlp.3.weight": ("F32", [4, 4], [0.1] * 16),
+        "mlp.3.bias": ("F32", [4], [0.0] * 4),
+        "mlp.5.weight": ("F32", [1, 4], [0.25, -0.1, 0.05, 0.1]),
+        "mlp.5.bias": ("F32", [1], [0.15]),
+    }
+    header: dict[str, object] = {}
+    body = bytearray()
+    for name, (dtype, shape, vals) in tensors.items():
+        start = len(body)
+        fmt = f"<{len(vals)}f" if dtype == "F32" else f"<{len(vals)}q"
+        body.extend(struct.pack(fmt, *vals))
+        header[name] = {"dtype": dtype, "shape": shape, "data_offsets": [start, len(body)]}
+    hdr_bytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
+    (decoder_dir / "model.safetensors").write_bytes(
+        struct.pack("<Q", len(hdr_bytes)) + hdr_bytes + bytes(body)
+    )
+
+
+def test_pure_python_expression_decoder_and_reconstruct(tmp_path: Path) -> None:
+    dec_dir = tmp_path / "tahoe"
+    _write_synthetic_decoder(dec_dir)
+
+    decoder = load_expression_decoder(dec_dir)
+    genes = ["MYC", "GAPDH", "EGFR"]
+    ctrl_expr = [2.0, 4.0, 0.3]
+    mean_delta = {"MYC": -0.2, "GAPDH": 0.05, "EGFR": 0.02}
+
+    res = reconstruct_stage2_expression(
+        up_genes=["MYC"],
+        down_genes=["GAPDH"],
+        genes=genes,
+        ctrl_expr=ctrl_expr,
+        mean_delta_global=mean_delta,
+        decoder=decoder,
+    )
+    assert len(res.pred_expr) == 3
+    # EGFR was not emitted by Stage 1 so residual stays 0 -> equals clipped baseline
+    assert res.residual_raw[2] == pytest.approx(0.0)
+    assert res.pred_expr[2] == pytest.approx(0.32)
+    # Emitted genes receive non-zero decoder deltas
+    assert res.residual_raw[0] != 0.0
+    assert res.residual_raw[1] != 0.0
+
+
+def test_audit_prior_vs_residual_separates_prior_abstention_from_signal() -> None:
+    genes = ["NF1", "GAPDH", "EGFR", "TP53"]
+    ctrl_expr = [3.0, 4.0, 0.2, 1.5]
+    mean_delta = {"NF1": 0.1, "GAPDH": -0.05, "EGFR": 0.02, "TP53": 0.0}
+    # baseline = [3.1, 3.95, 0.22, 1.5]
+    # Only NF1 and GAPDH shifted by Stage 2 residual; EGFR & TP53 stay pure prior
+    pred_expr = [3.45, 3.70, 0.22, 1.5]
+
+    audit = audit_prior_vs_residual(
+        genes=genes,
+        ctrl_expr=ctrl_expr,
+        pred_expr=pred_expr,
+        mean_delta_global=mean_delta,
+        up_genes=["NF1"],
+        down_genes=["GAPDH"],
+        target_gene="EGFR",
+        target_rank=2062,
+    )
+    assert audit["gene_count"] == 4
+    assert audit["named_gene_count"] == 2
+    assert audit["prior_only_gene_count"] == 2
+    assert audit["prior_only_pct"] == pytest.approx(50.0)
+    assert audit["residual_active_gene_count"] == 2
+    assert audit["residual_to_baseline_l2_ratio"] > 0.0
+    assert audit["target_gene_audit"]["target_gene"] == "EGFR"
+    assert audit["target_gene_audit"]["named_in_stage1"] is False
+    assert audit["target_gene_audit"]["verdict"] == "PRIOR_ONLY_ABSTAIN"
+    assert audit["target_gene_audit"]["specific_residual_b"] == pytest.approx(0.0)
+    assert audit["target_gene_audit"]["source_window_rank"] == 2062
