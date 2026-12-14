@@ -34,3 +34,6 @@ sandbox_data/decoders/
 .DS_Store
 .vscode/
 .idea/
+
+# Local ODD working notes
+odd/
