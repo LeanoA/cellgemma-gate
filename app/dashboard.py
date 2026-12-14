@@ -1111,11 +1111,11 @@ def _(active_payload, esc, mo, scenario_filter, status_pill, svg_icon):
               View A: Mean-Shift Baseline vs. Residual Shifts
             </h2>
             <p class="cg-prose">
-              Every CellGemma prediction is paired against <code>mean_delta_global.json</code>
-              (<code>max(0, ctrl_expr + mean_delta_global)</code>). Stage 1 Colab 4-bit token
-              runs record baseline pairing (<code>19,491</code> non-zero genes in
-              <code>tahoe</code>, <code>16,528</code> in <code>k562</code>) while numeric
-              Stage 2 decoder deltas await full <code>BF16</code> decoder evaluation.
+              Every CellGemma prediction decomposes into
+              <code>Pred = Static Prior A + Residual B</code>
+              against <code>mean_delta_global.json</code> (<code>19,491</code> non-zero genes in
+              <code>tahoe</code>, <code>16,528</code> in <code>k562</code>). Genes omitted by
+              Stage 1 fall back silently to <code>B = 0</code> (pure static prior).
             </p>
           </div>
 
@@ -1316,7 +1316,7 @@ def _(active_payload, esc, mo, scenario_filter, status_pill, svg_icon):
 
           <div class="cg-viz-grid">
             <div class="cg-panel">
-              <h3 class="cg-h3">Pairwise Jaccard Overlap Across Seeds (42 / 43 / 44)</h3>
+              <h3 class="cg-h3">Pairwise Jaccard Overlap Across Seeds</h3>
               <p class="cg-prose">
                 Higher overlap indicates more reproducible gene sets under stochastic sampling.
               </p>
