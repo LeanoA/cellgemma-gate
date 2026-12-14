@@ -1,0 +1,36 @@
+# Python & uv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# Model weights, caches, and large local artifacts (>5 MB)
+*.safetensors
+*.gguf
+*.bin
+*.pt
+*.pth
+*.onnx
+*.h5
+*.h5ad
+*.parquet
+sandbox_data/*.json
+sandbox_data/decoders/
+!sandbox_data/.gitkeep
+!sandbox_data/README.md
+
+# Secrets & environment
+.env
+.env.*
+*.pem
+*.key
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
