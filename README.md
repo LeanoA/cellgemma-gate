@@ -1,20 +1,40 @@
 # cellgemma-gate
 
 **Flight Recorder, Contract Firewall & EvalOps Reference Harness for Specialized Open Models & Agents**
-Reference Case Study #1: `google/cellgemma-e4b` (Gemma Open-Model Ecosystem) | License: Apache 2.0 | Python 3.12+
-Live Explorer: [https://leanoa.github.io/cellgemma-gate/](https://leanoa.github.io/cellgemma-gate/) | Notebook: [`notebooks/CellGemma_Evaluation_Gate.ipynb`](notebooks/CellGemma_Evaluation_Gate.ipynb)
+Case Study: `google/cellgemma-e4b` (Gemma Open-Model Ecosystem) | License: Apache 2.0 | Python 3.12+
+Live Explorer: [https://leanoa.github.io/cellgemma-gate/](https://leanoa.github.io/cellgemma-gate/) | Case Study: [`CASE_STUDY.md`](CASE_STUDY.md) | Architecture: [`ARCHITECTURE.md`](ARCHITECTURE.md) | Notebook: [`notebooks/CellGemma_Evaluation_Gate.ipynb`](notebooks/CellGemma_Evaluation_Gate.ipynb)
 
-Specialized, non-conversational open models fail silently under generic LLM tooling (`/v1/chat/completions`, stock GGUF BPE conversion, silent input truncation, unbenchmarked quantization, and raw 8k-token dumps flooding agent context windows).
+Specialized, non-conversational open models fail silently behind generic LLM tooling (`/v1/chat/completions`, stock GGUF BPE conversion, fixed-window input truncation, unbenchmarked quantization, and 8k-token dumps flooding agent context windows).
 
-`cellgemma-gate` packages a transferable **EvalOps, contract-enforcement, and flight-recorder architecture** designed for AI coding agents and open-model ecosystems—using `google/cellgemma-e4b` as an end-to-end empirical benchmark that audits **where model residuals beat a static dataset prior, and where the pipeline breaks**.
+`cellgemma-gate` packages a reusable **EvalOps, contract-enforcement, and flight-recorder harness** for AI coding agents and open-model ecosystems. Using `google/cellgemma-e4b` as an end-to-end empirical benchmark, it measures **where model residuals beat a static dataset average—and where the pipeline silently falls back to that average**.
 
 ---
 
 ## Transferable Architecture Pattern
 
-Although Case Study #1 targets `google/cellgemma-e4b`, each layer isolates a reusable reliability responsibility:
+```mermaid
+flowchart LR
+    Agent["Coding Agent (Pi / OpenCode / Gemini)"] -->|"CLI call via SKILL.md"| Gate1["Layer 1: safety_gate.py<br/>Blocks .vcf/.bam, PHI & clinical prompts"]
+    Gate1 --> Gate2["Layer 2: contract_guard.py<br/>5-part prompt, turn tags & Top-1,000 check"]
+    Gate2 --> Gate3["Layer 3: decoder_audit.py<br/>Prior vs. residual & sign-flip audit"]
+    Gate3 --> Gate4["Layer 4: eval_harness.py<br/>Multi-seed & counterfactual cache"]
+    Gate4 -->|"GateReport JSON (under 4 KB)"| Agent
+    Gate4 -.->|"Static JSON only ($0/mo)"| Pages["Layer 5: Marimo WASM<br/>GitHub Pages Explorer"]
 
-| Layer | Reusable EvalOps Pattern | Case Study #1 (`google/cellgemma-e4b`) |
+    classDef agent fill:#E6E6FA,stroke:#4B0082,stroke-width:2px,color:#1A1A1A
+    classDef guard fill:#FFE4B5,stroke:#B86B00,stroke-width:2px,color:#1A1A1A
+    classDef eval fill:#87CEEB,stroke:#2B5B84,stroke-width:2px,color:#0B2545
+    classDef ui fill:#90EE90,stroke:#2E7D2E,stroke-width:2px,color:#0B3B0B
+
+    class Agent agent
+    class Gate1,Gate2,Gate3 guard
+    class Gate4 eval
+    class Pages ui
+```
+
+Although this Case Study targets `google/cellgemma-e4b`, each layer isolates a reusable reliability boundary (see [`CASE_STUDY.md`](CASE_STUDY.md) for cross-domain mapping):
+
+| Layer | Reusable EvalOps Pattern | Case Study (`google/cellgemma-e4b`) |
 | :--- | :--- | :--- |
 | **Input & Policy Firewall** | Enforces sandboxed read-only paths and active regulatory/PII blocks in code (`safety_gate.py`) | Rejects `.vcf`/`.fastq`/`.bam`/`.cram`/`.gvcf`/`.sam`/`.bcf`, PHI, and clinical/dosing prompts (FDA Jan 2026 CDS boundary) |
 | **I/O & Tokenizer Contract Guard** | Verifies exact non-chat prompt formatting, serving endpoint rules, BPE vs. special-token parity, and input window truncation (`contract_guard.py`) | Enforces verbatim 5-part preamble, `<turn|>` wrapping, `add_special_tokens=False` / raw `/completion`, `USER_DEFINED` gene token parity, and Top-1,000 `Source:` rank check |
@@ -63,7 +83,7 @@ Across all 6 measured scenarios (`19,720` genes in `tahoe`, `18,238` in `k562`):
 
 ---
 
-## Scope & Regulatory Boundary (Case Study #1)
+## Scope & Regulatory Boundary (Case Study: `google/cellgemma-e4b`)
 
 | Dimension | In Scope (v1.0) | Out of Scope (Actively Blocked) |
 | :--- | :--- | :--- |

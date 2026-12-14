@@ -1,7 +1,7 @@
 # Architecture: cellgemma-gate
 
 **Flight Recorder, Contract Firewall & EvalOps Reference Pattern for Specialized Open Models**
-Reference Case Study #1: `google/cellgemma-e4b` (Gemma Ecosystem) | License: Apache 2.0 | Regulatory Boundary: Strictly Preclinical / Research Only
+Case Study: `google/cellgemma-e4b` (Gemma Ecosystem) | License: Apache 2.0 | Regulatory Boundary: Strictly Preclinical / Research Only
 
 ---
 
@@ -14,7 +14,7 @@ Specialized, non-conversational open models break silently when routed through g
 - **Silent input truncation & downstream domain mismatch:** Fixed prompt windows drop low-ranked targets before generation begins, and downstream decoders fail silently when fed mismatched assays or truncated prefixes.
 - **Agent context bloat:** Returning raw 8,192-token model dumps into an agent's context window wastes tokens and obscures deterministic pass/fail signals.
 
-**Reference Case Study #1 (`google/cellgemma-e4b`):** `google/cellgemma-e4b` (Gemma 4 E4B architecture, 8B total / 4.5B effective parameters) is a strictly non-conversational model that predicts residual differentially expressed genes (`+GENE` / `-GENE`) relative to a dataset-wide mean-shift baseline. Specific failure modes documented in community audits include:
+**Case Study (`google/cellgemma-e4b`):** `google/cellgemma-e4b` (Gemma 4 E4B architecture, 8B total / 4.5B effective parameters) is a strictly non-conversational model that predicts residual differentially expressed genes (`+GENE` / `-GENE`) relative to a dataset-wide mean-shift baseline. Specific failure modes documented in community audits include:
 
 - **Chat endpoint & template breakage:** Using `/v1/chat`, omitting Gemma 4 turn markers (`<|turn>user\n...<turn|>\n<|turn>model\n`), adding a system prompt, or inserting `<|think|>` degrades predictions or causes unidirectional collapse.
 - **GGUF / `llama.cpp` BPE tokenization bug:** CellGemma adds 20,256 human protein-coding gene tokens (~282,240 total vocab). 20,096 of these cannot be reached by standard BPE merges. Stock `convert_hf_to_gguf.py` marks them as normal tokens instead of `USER_DEFINED`, silently fragmenting gene symbols into subwords (e.g., inflating a 4,484-token prompt to 7,272 tokens) and producing invalid outputs.
@@ -39,42 +39,31 @@ This project explicitly enforces the CellGemma Model Card and the FDA January 20
 
 ## 3. System Architecture (5 Layers)
 
-```text
-[ Conversational Agent: Pi / OpenCode (Gemma 4 IT or Gemini) ]
-│  Loads lightweight header from .agents/skills/cellgemma-gate/SKILL.md
-│  Invokes CLI via bash as a Context Firewall (never reads raw 8k gene dumps)
-▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│ Layer 1: safety_gate.py (Active Clinical & Privacy Firewall)            │
-│  - Blocks .vcf, .fastq, .bam, .cram, patient IDs, clinical/dosing text  │
-│  - Enforces sandbox_data/ read-only path containment (no path traversal)│
-│  - Emits structured audit log for every blocked/allowed request         │
-├─────────────────────────────────────────────────────────────────────────┤
-│ Layer 2: contract_guard.py (Offline CPU Contract Verification)          │
-│  - Enforces exact 5-part prompt structure & verbatim official preamble  │
-│  - Enforces Gemma 4 turn wrapper (<bos><|turn>user\n...<turn|>\n<|turn>model\n) │
-│    with add_special_tokens=False and raw /completion (blocks /v1/chat)  │
-│  - Tokenization parity check: HF AutoTokenizer vs local runtime IDs     │
-│  - Top-1,000 target gene visibility check before inference              │
-├─────────────────────────────────────────────────────────────────────────┤
-│ Layer 3: decoder_audit.py (Stage 2 ExpressionDecoder Integrity)         │
-│  - Verifies dataset <-> decoder match (v1 scope: tahoe and k562)        │
-│  - Blocks truncated-prefix decoding without full up/down gene counts    │
-│  - Flags list-length sign-flipping sensitivity & SciPlex index warnings │
-│  - Always computes and pairs mean_delta_global.json baseline deltas   │
-├─────────────────────────────────────────────────────────────────────────┤
-│ Layer 4: eval_harness.py + provenance.py (GPU/Cached EvalOps Engine)    │
-│  - Runs curated public benchmarks (3-5 seeds at temperature=0.7)        │
-│  - Compares BF16 reference vs patched GGUF Q8_0 / 4-bit / MLX PLE-safe  │
-│  - Persists results_cache.json with _generated=true, model SHA256,      │
-│    runtime metadata, latency, peak VRAM, seed stability, and baseline   │
-├─────────────────────────────────────────────────────────────────────────┤
-│ Layer 5: Presentation & Distribution ($0/month)                         │
-│  - CLI Gate Summary: deterministic X/X checks passed JSON + Markdown  │
-│  - Marimo app (app/dashboard.py) -> marimo export html-wasm --mode run│
-│    deployed on GitHub Pages (+ .nojekyll), reading ONLY cached JSON     │
-│  - Colab Notebook formatted for PR to google-gemma/cookbook           │
-└─────────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    Agent["Conversational Agent (Pi / OpenCode / Gemini)<br/>Loads SKILL.md header, never reads raw 8k dumps"] -->|"uv run cellgemma-gate ... --json"| L1
+
+    subgraph Firewall ["Offline CPU Context Firewall (Stdlib Only)"]
+        direction TB
+        L1["Layer 1: safety_gate.py<br/>Sandboxed paths, blocks .vcf/.bam/.fastq &amp; PHI"]
+        L2["Layer 2: contract_guard.py<br/>5-part prompt, turn tags, GGUF parity &amp; Top-1,000 check"]
+        L3["Layer 3: decoder_audit.py<br/>Pure-Python Stage 2 MLP, Prior A vs. Residual B &amp; sign-flip"]
+        L1 --> L2 --> L3
+    end
+
+    L3 --> L4["Layer 4: eval_harness.py + provenance.py<br/>Colab T4 / GGUF runs, counterfactual pairs &amp; _generated=true cache"]
+    L4 -->|"GateReport JSON (under 4 KB)"| Agent
+    L4 -.->|"Reads cache/results_cache.json only"| L5["Layer 5: app/dashboard.py<br/>Marimo HTML-WASM on GitHub Pages ($0/mo)"]
+
+    classDef agent fill:#E6E6FA,stroke:#4B0082,stroke-width:2px,color:#1A1A1A
+    classDef gate fill:#FFE4B5,stroke:#B86B00,stroke-width:2px,color:#1A1A1A
+    classDef engine fill:#87CEEB,stroke:#2B5B84,stroke-width:2px,color:#0B2545
+    classDef ui fill:#90EE90,stroke:#2E7D2E,stroke-width:2px,color:#0B3B0B
+
+    class Agent agent
+    class L1,L2,L3 gate
+    class L4 engine
+    class L5 ui
 ```
 
 ---
@@ -106,15 +95,37 @@ Every CLI run must emit a machine-readable JSON report (and concise terminal tab
 - `summary`: `{ "passed": int, "warned": int, "failed": int, "overall_status": "PASS|FAIL" }`
 - `baseline_comparison`: explicit metrics side-by-side with `mean_delta_global.json`.
 
+### 4.3 Gate Execution & Prior-vs-Residual Audit Flow
+
+```mermaid
+sequenceDiagram
+    actor Agent as Coding Agent
+    participant CLI as cellgemma-gate CLI
+    participant Guard as Safety & Contract Guards
+    participant Stage2 as Stage 2 ExpressionDecoder
+
+    Agent->>CLI: check-target / run-gate --json
+    CLI->>Guard: Verify sandbox_data/ path, PHI & 5-part prompt
+    alt Out-of-scope or malformed input
+        Guard-->>CLI: FAIL (safety / contract violation)
+        CLI-->>Agent: Exit 1 + compact GateReport JSON
+    else Valid contract
+        Guard-->>CLI: PASS / WARN (e.g., EGFR rank #2,062)
+        CLI->>Stage2: Decode emissions + pair mean_delta_global.json
+        Stage2-->>CLI: Prior A vs Residual B (PRIOR_ONLY_ABSTAIN or RESIDUAL_ACTIVE)
+        CLI-->>Agent: Exit 0 + GateReport JSON (under 4 KB)
+    end
+```
+
 ---
 
-## 5. Strict Weekend Scope (v1.0)
+## 5. Scope & Delivery Boundaries (v1.0)
 
 | Area | In Scope (v1.0) | Out of Scope (Do Not Build) |
 | :--- | :--- | :--- |
-| **Datasets / Decoders** | `tahoe` (A549 drugs) and `k562` (CRISPRi) only | Training new decoders, bulk clinical RNA-seq ingestion |
-| **Curated Cases** | 6–10 public cases (Panobinostat 0.5 uM, `MYC` knockdown, `tahoe cell_idx=0` demonstrating `EGFR` rank #1,835 truncation) + 3–5 seeds | Screening hundreds/thousands of compounds |
-| **Runtimes** | Offline CPU gate suite + GPU comparison (`transformers` BF16 or 4-bit Colab vs patched `llama.cpp` GGUF `Q8_0` / optional MLX PLE-safe) | Building custom C++ inference engines, multi-node vLLM/GKE deployment |
+| **Datasets / Decoders** | Pure-Python `tahoe` (A549 drugs) and `k562` (CRISPRi) `ExpressionDecoder` (`safetensors`) | Training new decoders, bulk clinical RNA-seq ingestion |
+| **Curated Cases** | 6 public baseline + counterfactual scenarios (Panobinostat Kekulé/Aromatic/5.0 uM, Trametinib, `MYC`, `GAPDH`; `EGFR` `#2,062` / `#1,835` tie order) across seeds `42`/`43` | Screening hundreds/thousands of compounds |
+| **Runtimes** | Offline CPU gate suite + Colab T4 (`transformers-bnb-4bit`) reference cache + GGUF/MLX safety audits | Building custom C++ inference engines, multi-node vLLM/GKE deployment |
 | **Agent Integration** | Clean CLI (`cellgemma-gate`) + portable `.agents/skills/cellgemma-gate/SKILL.md` tested with Pi or OpenCode | Heavy MCP server (defer to v1.1), autonomous drug-discovery loops |
 | **Frontend / Hosting** | Marimo HTML-WASM static export on GitHub Pages ($0/mo) reading cached JSON + Colab notebook for Cookbook PR | Always-on paid GPU ($0.40/h T4), Docker/CPU Basic Spaces ($9/mo PRO), user auth/DB |
 

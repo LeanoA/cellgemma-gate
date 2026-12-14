@@ -722,7 +722,7 @@ a { text-underline-offset: 0.18em; }
               </div>
               <p class="cg-subtitle">
                 Contract Firewall, Quantization Auditor &amp; Flight Recorder for specialized open
-                models. Case Study #1: <code>google/cellgemma-e4b</code> (Gemma Ecosystem).
+                models. Case Study: <code>google/cellgemma-e4b</code> (Gemma Ecosystem).
                 Reads cached telemetry from <code>cache/results_cache.json</code> with zero backend.
               </p>
             </div>
