@@ -1,0 +1,67 @@
+{
+  "schema_version": "1.0.0",
+  "provenance": {
+    "_generated": true,
+    "model_id": "google/cellgemma-e4b",
+    "revision": "fixture-only",
+    "runtime": "llamacpp-completion",
+    "quantization": "Q8_0",
+    "decoder": "tahoe",
+    "seed": 42,
+    "temperature": 0.7,
+    "top_k": 64,
+    "top_p": 0.95,
+    "timestamp_utc": "2026-12-14T00:00:00+00:00",
+    "asset_sha256": {}
+  },
+  "runs": [
+    {
+      "scenario_id": "tahoe_panobinostat_0.5uM_cell0",
+      "dataset": "tahoe",
+      "decoder": "tahoe",
+      "cell_idx": 0,
+      "target_gene": "EGFR",
+      "provenance": {
+        "_generated": true,
+        "model_id": "google/cellgemma-e4b",
+        "revision": "fixture-only",
+        "runtime": "llamacpp-completion",
+        "quantization": "Q8_0",
+        "decoder": "tahoe",
+        "seed": 42,
+        "temperature": 0.7,
+        "top_k": 64,
+        "top_p": 0.95,
+        "timestamp_utc": "2026-12-14T00:00:00+00:00",
+        "asset_sha256": {}
+      },
+      "seeds": [
+        {
+          "seed": 42,
+          "up_count": 10,
+          "down_count": 10,
+          "invalid_token_count": 0,
+          "syntactic_validity_pct": 100.0,
+          "latency_ms": 100.0,
+          "peak_vram_mb": null,
+          "tokens_generated": 20
+        }
+      ],
+      "stability": {
+        "seed_count": 1,
+        "pairwise_jaccard_mean": 1.0,
+        "mean_latency_ms": 100.0,
+        "mean_syntactic_validity_pct": 100.0
+      },
+      "baseline_comparison": {
+        "mean_delta_global_present": true,
+        "mean_delta_nonzero_genes": 4,
+        "stage2_numeric_available": false
+      }
+    }
+  ],
+  "baseline_comparison": {
+    "mean_delta_global_paired_runs": 1,
+    "all_runs_paired_with_baseline": true
+  }
+}

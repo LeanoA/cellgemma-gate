@@ -23,6 +23,7 @@ from cellgemma_gate.decoder_audit import (
     validate_decoder_match,
     validate_truncated_prefix_guard,
 )
+from cellgemma_gate.eval_harness import validate_results_cache_payload
 from cellgemma_gate.provenance import (
     GateCheckItem,
     GateReport,
@@ -30,7 +31,11 @@ from cellgemma_gate.provenance import (
     build_gate_report,
     sha256_file,
 )
-from cellgemma_gate.safety_gate import validate_input_path, validate_text_safety
+from cellgemma_gate.safety_gate import (
+    DISALLOWED_GENOMIC_SUFFIXES,
+    validate_input_path,
+    validate_text_safety,
+)
 
 
 def _default_sandbox_root() -> Path:
@@ -506,6 +511,83 @@ def _cmd_run_gate(args: argparse.Namespace) -> int:
     return _emit_report(report, as_json=args.json)
 
 
+def _cmd_validate_cache(args: argparse.Namespace) -> int:
+    cache_path = Path(args.cache_path)
+    allowed_root = Path(args.allowed_root).resolve()
+    resolved = cache_path.resolve()
+
+    gates: list[GateCheckItem] = []
+    if not resolved.is_relative_to(allowed_root):
+        gates.append(
+            GateCheckItem(
+                id="safety.cache_containment",
+                category="safety",
+                status="FAIL",
+                measured=str(cache_path),
+                threshold=f"inside {allowed_root}",
+                remediation="Cache path escapes allowed workspace root.",
+            )
+        )
+        report = build_gate_report(ProvenanceRecord(), gates, {"available": False})
+        return _emit_report(report, as_json=args.json)
+
+    lower_suffixes = {s.lower() for s in (*cache_path.suffixes, *resolved.suffixes)}
+    if lower_suffixes & DISALLOWED_GENOMIC_SUFFIXES:
+        gates.append(
+            GateCheckItem(
+                id="safety.cache_extension",
+                category="safety",
+                status="FAIL",
+                measured=cache_path.name,
+                threshold="JSON results cache only",
+                remediation="Clinical genomic extensions are disallowed.",
+            )
+        )
+        report = build_gate_report(ProvenanceRecord(), gates, {"available": False})
+        return _emit_report(report, as_json=args.json)
+
+    payload = json.loads(resolved.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"Expected JSON object in {resolved}.")
+
+    errors = validate_results_cache_payload(payload, allow_empty=args.allow_empty)
+    prov_raw = payload.get("provenance", {})
+    runs = payload.get("runs", [])
+    baseline = payload.get("baseline_comparison", {})
+
+    gates.append(
+        GateCheckItem(
+            id="eval.cache_schema_provenance",
+            category="eval",
+            status="PASS" if not errors else "FAIL",
+            measured={
+                "runs": len(runs) if isinstance(runs, list) else 0,
+                "_generated": prov_raw.get("_generated") if isinstance(prov_raw, dict) else None,
+            },
+            threshold="schema 1.0.0, _generated=true, non-mock runtime, baseline present",
+            remediation="; ".join(errors),
+        )
+    )
+
+    report = build_gate_report(
+        ProvenanceRecord(
+            runtime=str(prov_raw.get("runtime", "cached"))
+            if isinstance(prov_raw, dict)
+            else "cached",
+            quantization=str(prov_raw.get("quantization", "unknown"))
+            if isinstance(prov_raw, dict)
+            else "unknown",
+            decoder=str(prov_raw.get("decoder", "tahoe"))
+            if isinstance(prov_raw, dict)
+            else "tahoe",
+            asset_sha256={resolved.name: sha256_file(resolved)},
+        ),
+        gates,
+        baseline if isinstance(baseline, dict) else {"available": False},
+    )
+    return _emit_report(report, as_json=args.json)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build argument parser for cellgemma-gate CLI."""
     parser = argparse.ArgumentParser(
@@ -558,6 +640,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--sandbox-root", default=str(_default_sandbox_root()))
     p_run.add_argument("--json", action="store_true")
     p_run.set_defaults(func=_cmd_run_gate)
+
+    p_cache = sub.add_parser(
+        "validate-cache",
+        help="Validate results_cache.json schema, provenance (_generated=true), and baseline",
+    )
+    p_cache.add_argument("cache_path", help="Path to results_cache.json (or test fixture)")
+    p_cache.add_argument("--allowed-root", default=str(Path.cwd()))
+    p_cache.add_argument("--allow-empty", action="store_true")
+    p_cache.add_argument("--json", action="store_true")
+    p_cache.set_defaults(func=_cmd_validate_cache)
 
     return parser
 
