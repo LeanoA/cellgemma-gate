@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
@@ -212,15 +213,33 @@ class TransformersBackend:
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         if self._tokenizer is None or self._model is None:
-            self._tokenizer = AutoTokenizer.from_pretrained(self.model_id, revision=self.revision)
-            load_kwargs: dict[str, Any] = {"device_map": self.device_map}
+            hf_token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+            self._tokenizer = AutoTokenizer.from_pretrained(
+                self.model_id,
+                revision=self.revision,
+                token=hf_token,
+            )
+            load_kwargs: dict[str, Any] = {
+                "device_map": self.device_map,
+                "token": hf_token,
+            }
             if self.quantization.lower() in {"bf16", "bfloat16"}:
                 load_kwargs["torch_dtype"] = torch.bfloat16
             elif "4bit" in self.quantization.lower():
-                load_kwargs["load_in_4bit"] = True
+                from transformers import BitsAndBytesConfig
+
+                load_kwargs["quantization_config"] = BitsAndBytesConfig(
+                    load_in_4bit=True,
+                    bnb_4bit_compute_dtype=torch.bfloat16,
+                    bnb_4bit_quant_type="nf4",
+                    bnb_4bit_use_double_quant=True,
+                )
+                load_kwargs["torch_dtype"] = torch.bfloat16
+                if self.device_map == "auto" and torch.cuda.is_available():
+                    load_kwargs["device_map"] = {"": 0}
             self._model = AutoModelForCausalLM.from_pretrained(
                 self.model_id, revision=self.revision, **load_kwargs
-            )
+            ).eval()
         return torch, self._tokenizer, self._model
 
     def generate(
