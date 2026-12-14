@@ -2,6 +2,7 @@
 name = "cellgemma-gate"
 version = "0.1.0"
 description = "Preclinical EvalOps, Contract Guard & Serverless Explorer for google/cellgemma-e4b"
+readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
 dependencies = []
@@ -13,6 +14,9 @@ cellgemma-gate = "cellgemma_gate.cli:main"
 dev = [
     "pytest>=8.3.0",
     "ruff>=0.8.0",
+]
+dashboard = [
+    "marimo>=0.11.0",
 ]
 
 [build-system]
