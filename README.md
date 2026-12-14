@@ -2,6 +2,7 @@
 
 **Preclinical EvalOps, Contract Guard & Serverless Explorer for `google/cellgemma-e4b`**
 License: Apache 2.0 | Python 3.12+ | Scope: Strictly Preclinical / Research Only
+Live Explorer: [https://leanoa.github.io/cellgemma-gate/](https://leanoa.github.io/cellgemma-gate/)
 
 `cellgemma-gate` is a lightweight CLI, portable Agent Skill (`.agents/skills/cellgemma-gate/SKILL.md`), and zero-cost Marimo HTML-WASM explorer that acts as a **context firewall and contract enforcer** around `google/cellgemma-e4b`.
 
@@ -58,7 +59,9 @@ uv run cellgemma-gate check-target --target NF1 --input sandbox_data/controls_sa
 uv run cellgemma-gate audit-decoder --dataset tahoe --decoder tahoe --json
 ```
 
-### Build Zero-Cost Marimo WASM Dashboard
+### Zero-Cost Marimo WASM Dashboard
+
+Public explorer (GitHub Pages): [https://leanoa.github.io/cellgemma-gate/](https://leanoa.github.io/cellgemma-gate/)
 
 ```bash
 uv sync --group dashboard
