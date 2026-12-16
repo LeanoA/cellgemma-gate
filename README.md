@@ -126,6 +126,34 @@ uv run cellgemma-gate audit-decoder --dataset tahoe --decoder tahoe --json
 uv run cellgemma-gate validate-cache cache/results_cache.json --json
 ```
 
+### Decoupled Router -> Context Firewall Pattern (Verified Offline)
+
+Instead of letting a conversational LLM pass unvalidated files, invent domain parameters, or ingest 65 MB raw payloads, `cellgemma-gate` enforces a fail-closed CPU boundary (`examples/router_firewall_demo.py`):
+
+```mermaid
+flowchart TD
+    Router["Conversational Agent / Router<br/>(OpenCode, Pi, Claude Code, Gemini)"] -->|"Structured CLI call (--json)"| L1["Layer 1: Policy Firewall<br/>Sandbox &amp; regulated-file check"]
+
+    L1 -->|"patient_042.vcf"| Block1["EXIT 1: FAIL (643 B)<br/>Specialist NOT called"]
+    L1 -->|"Allowed public asset"| L2["Layer 2: Contract &amp; Window Guard<br/>Prompt contract &amp; Top-1,000 check"]
+
+    L2 -->|"EGFR rank #2,062"| Block2["EXIT 1: FAIL (923 B vs 65.2 MB raw)<br/>GPU spend blocked early"]
+    L2 -->|"NF1 rank #109"| L3["Layer 3: Domain-Mismatch Guard<br/>Assay &amp; Stage 2 decoder match"]
+
+    L3 -->|"bulk_rnaseq on tahoe"| Block3["EXIT 1: FAIL (1,034 B)<br/>Cross-domain drift blocked"]
+    L3 -->|"Matched tahoe decoder"| Allow["EXIT 0: PASS (864 B vs 65.2 MB raw)<br/>Specialist unlocked + compact GateReport"]
+
+    classDef agent fill:#E6E6FA,stroke:#4B0082,stroke-width:2px,color:#1A1A1A
+    classDef gate fill:#FFE4B5,stroke:#B86B00,stroke-width:2px,color:#1A1A1A
+    classDef block fill:#FFB6C1,stroke:#B22222,stroke-width:2px,color:#1A1A1A
+    classDef pass fill:#90EE90,stroke:#2E7D2E,stroke-width:2px,color:#0B3B0B
+
+    class Router agent
+    class L1,L2,L3 gate
+    class Block1,Block2,Block3 block
+    class Allow pass
+```
+
 #### Example Context-Firewall Output (`check-target --target EGFR`, exit code `1`)
 
 Instead of passing 8,000+ raw gene tokens to an agent or wasting GPU time on a truncated target, the CLI returns a compact JSON `GateReport` (`924` bytes full compact output; provenance abbreviated below for readability):

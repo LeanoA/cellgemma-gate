@@ -17,6 +17,29 @@ opencode run --pure --dir cellgemma-gate -m opencode/big-pickle \
 
 ## Observed Agent Execution Sequence (`51s`, exit code `0`)
 
+```mermaid
+sequenceDiagram
+    actor User
+    participant Agent as OpenCode (big-pickle)
+    participant Firewall as cellgemma-gate CLI (CPU)
+    participant Specialist as Specialist GPU Model
+
+    User->>Agent: Run 3 audits via SKILL.md (no raw reads)
+    Agent->>Agent: Load .agents/skills/cellgemma-gate/SKILL.md
+
+    Agent->>Firewall: check-prompt sandbox_data/patient_042.vcf --json
+    Firewall-->>Agent: EXIT 1 (FAIL, 643 B) - .vcf blocked
+    Note over Agent,Specialist: Policy Firewall stops execution before model
+
+    Agent->>Firewall: check-target EGFR controls_sample.json --json
+    Firewall-->>Agent: EXIT 1 (FAIL, 923 B vs 65.2 MB raw) - rank 2,062
+    Note over Agent,Specialist: Contract Firewall blocks GPU spend early
+
+    Agent->>Firewall: validate-cache cache/results_cache.json --json
+    Firewall-->>Agent: EXIT 0 (PASS, 866 B vs 395.2 KB raw) - 6 runs verified
+    Agent-->>User: Concise verdict table (zero raw dumps ingested)
+```
+
 1. **Skill Discovery:** OpenCode natively discovered and loaded `.agents/skills/cellgemma-gate/SKILL.md` (`→ Skill "cellgemma-gate"`).
 2. **CLI Flag Inspection:** Ran `uv run cellgemma-gate --help` and subcommand `--help` instead of inspecting large data files.
 3. **Check 1 — Policy Firewall (`.vcf` blocked even inside `sandbox_data/`):**
