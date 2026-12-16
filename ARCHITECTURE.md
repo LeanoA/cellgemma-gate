@@ -126,14 +126,14 @@ sequenceDiagram
 | **Datasets / Decoders** | Pure-Python `tahoe` (A549 drugs) and `k562` (CRISPRi) `ExpressionDecoder` (`safetensors`) | Training new decoders, bulk clinical RNA-seq ingestion |
 | **Curated Cases** | 6 public baseline + counterfactual scenarios (Panobinostat Kekulé/Aromatic/5.0 uM, Trametinib, `MYC`, `GAPDH`; `EGFR` `#2,062` / `#1,835` tie order) across seeds `42`/`43` | Screening hundreds/thousands of compounds |
 | **Runtimes** | Offline CPU gate suite + Colab T4 (`transformers-bnb-4bit`) reference cache + GGUF/MLX safety audits | Building custom C++ inference engines, multi-node vLLM/GKE deployment |
-| **Agent Integration** | Clean CLI (`cellgemma-gate`) + portable `.agents/skills/cellgemma-gate/SKILL.md` tested with Pi or OpenCode | Heavy MCP server (defer to v1.1), autonomous drug-discovery loops |
+| **Agent Integration** | Clean CLI (`cellgemma-gate`) + portable `.agents/skills/cellgemma-gate/SKILL.md` compatible with Pi, OpenCode, Claude Code, or Gemini | Heavy MCP server (defer to v1.1), autonomous drug-discovery loops |
 | **Frontend / Hosting** | Marimo HTML-WASM static export on GitHub Pages ($0/mo) reading cached JSON + Colab notebook for Cookbook PR | Always-on paid GPU ($0.40/h T4), Docker/CPU Basic Spaces ($9/mo PRO), user auth/DB |
 
 ---
 
 ## 6. Verified Reference Links
 
-Read these official docs and community audits (or their local clones in `../temp/refs/`) before implementing each module:
+Primary references and community audits informing each gate in this architecture:
 
 ### Official Google / CellGemma
 - Model Card & Weights: `https://huggingface.co/google/cellgemma-e4b`

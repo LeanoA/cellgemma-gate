@@ -1,12 +1,20 @@
 # cellgemma-gate
 
+[![CI (CPU)](https://github.com/LeanoA/cellgemma-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/LeanoA/cellgemma-gate/actions/workflows/ci.yml)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/LeanoA/cellgemma-gate/blob/main/notebooks/CellGemma_Evaluation_Gate.ipynb)
+[![Live Explorer](https://img.shields.io/badge/Marimo_WASM-Live_Explorer-2E7D2E)](https://leanoa.github.io/cellgemma-gate/)
+[![Release](https://img.shields.io/github/v/release/LeanoA/cellgemma-gate)](https://github.com/LeanoA/cellgemma-gate/releases)
+[![Core Deps](https://img.shields.io/badge/Core-Python_3.12+_stdlib--only-3776AB)](pyproject.toml)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 **Flight Recorder, Contract Firewall & EvalOps Reference Harness for Specialized Open Models & Agents**
-Case Study: `google/cellgemma-e4b` (Gemma Open-Model Ecosystem) | License: Apache 2.0 | Python 3.12+
-Live Explorer: [https://leanoa.github.io/cellgemma-gate/](https://leanoa.github.io/cellgemma-gate/) | Case Study: [`CASE_STUDY.md`](CASE_STUDY.md) | Architecture: [`ARCHITECTURE.md`](ARCHITECTURE.md) | Notebook: [`notebooks/CellGemma_Evaluation_Gate.ipynb`](notebooks/CellGemma_Evaluation_Gate.ipynb)
+Case Study: `google/cellgemma-e4b` (Gemma Open-Model Ecosystem) | Live Explorer: [leanoa.github.io/cellgemma-gate](https://leanoa.github.io/cellgemma-gate/) | [`CASE_STUDY.md`](CASE_STUDY.md) | [`ARCHITECTURE.md`](ARCHITECTURE.md) | [`Notebook`](notebooks/CellGemma_Evaluation_Gate.ipynb)
 
 Specialized, non-conversational open models fail silently behind generic LLM tooling (`/v1/chat/completions`, stock GGUF BPE conversion, fixed-window input truncation, unbenchmarked quantization, and 8k-token dumps flooding agent context windows).
 
 `cellgemma-gate` packages a reusable **EvalOps, contract-enforcement, and flight-recorder harness** for AI coding agents and open-model ecosystems. Using `google/cellgemma-e4b` as an end-to-end empirical benchmark, it measures **where model residuals beat a static dataset average—and where the pipeline silently falls back to that average**.
+
+[![cellgemma-gate Marimo WASM Interactive Explorer](docs/assets/dashboard_preview.png)](https://leanoa.github.io/cellgemma-gate/)
 
 ---
 
@@ -113,6 +121,40 @@ uv run python scripts/fetch_public_assets.py
 uv run cellgemma-gate check-target --target NF1 --input sandbox_data/controls_sample.json --dataset tahoe --cell-idx 0 --json
 uv run cellgemma-gate audit-decoder --dataset tahoe --decoder tahoe --json
 uv run cellgemma-gate validate-cache cache/results_cache.json --json
+```
+
+#### Example Context-Firewall Output (`check-target --target EGFR`, exit code `1`)
+
+Instead of passing 8,000+ raw gene tokens to an agent or wasting GPU time on a truncated target, the CLI returns a compact JSON `GateReport` (`924` bytes full compact output; provenance abbreviated below for readability):
+
+```json
+{
+  "schema_version": "1.0.0",
+  "provenance": {
+    "_generated": true,
+    "model_id": "google/cellgemma-e4b",
+    "runtime": "cpu-offline",
+    "decoder": "tahoe"
+  },
+  "gates": [
+    {
+      "id": "safety.sandbox_path",
+      "category": "safety",
+      "status": "PASS",
+      "measured": "ALLOWED_SANDBOX_PATH"
+    },
+    {
+      "id": "biology.top_k_target_visibility",
+      "category": "biology",
+      "status": "FAIL",
+      "measured": { "target": "EGFR", "rank": 2062, "expressed": true },
+      "threshold": "rank <= 1000",
+      "remediation": "Target EGFR is outside Top-1000 input window (rank=2062)."
+    }
+  ],
+  "summary": { "passed": 1, "warned": 0, "failed": 1, "overall_status": "FAIL" },
+  "baseline_comparison": { "available": false, "total_expressed": 7723 }
+}
 ```
 
 ### Zero-Cost Marimo WASM Dashboard
