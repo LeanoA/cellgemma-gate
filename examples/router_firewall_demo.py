@@ -43,16 +43,18 @@ class TraceEntry:
 
 def _write_synthetic_controls(sandbox_root: Path) -> Path:
     """Create a deterministic offline fixture when public assets are not yet fetched."""
-    genes: dict[str, float] = {}
+    genes: list[str] = []
+    expression: list[float] = []
     for idx in range(1, 2201):
         score = round(10.0 - idx * 0.004, 6)
         if idx == 109:
-            genes["NF1"] = score
+            genes.append("NF1")
         elif idx == 2062:
-            genes["EGFR"] = score
+            genes.append("EGFR")
         else:
-            genes[f"GENE_{idx:04d}"] = score
-    payload = {"tahoe": [{"expression": genes}]}
+            genes.append(f"GENE_{idx:04d}")
+        expression.append(score)
+    payload = {"tahoe": {"genes": genes, "cells": [{"expression": expression}]}}
     target = sandbox_root / "controls_sample.json"
     target.write_text(json.dumps(payload), encoding="utf-8")
     return target
@@ -73,6 +75,10 @@ def _invoke_firewall(
         check=False,
     )
     raw_stdout = proc.stdout.strip()
+    if not raw_stdout:
+        raise RuntimeError(
+            f"cellgemma-gate CLI emitted empty stdout (rc={proc.returncode}): {proc.stderr.strip()}"
+        )
     parsed = json.loads(raw_stdout)
     return proc.returncode, raw_stdout, parsed
 

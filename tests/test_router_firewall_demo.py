@@ -79,3 +79,20 @@ def test_router_firewall_demo_cli_json_output() -> None:
     assert payload["pattern"] == "Conversational Router -> Context Firewall -> Specialist Model"
     assert len(payload["scenarios"]) == 5
     assert all(item["payload_bytes"] < 4096 for item in payload["scenarios"])
+
+
+def test_router_firewall_demo_synthetic_fallback_without_sandbox_assets(tmp_path: Path) -> None:
+    """Fresh CI checkouts without sandbox_data/controls_sample.json pass via synthetic fixture."""
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    src_cache = REPO_ROOT / "cache" / "results_cache.json"
+    (cache_dir / "results_cache.json").write_bytes(src_cache.read_bytes())
+
+    demo = _load_demo_module()
+    trace = demo.run_demo(repo_root=tmp_path)
+    by_id = {entry.scenario_id: entry for entry in trace}
+
+    assert by_id["contract_firewall_truncated_target"].exit_code == 1
+    assert by_id["allow_valid_in_window_target"].exit_code == 0
+    assert by_id["allow_valid_in_window_target"].specialist_invoked is True
+    assert all(entry.payload_bytes < 4096 for entry in trace)
