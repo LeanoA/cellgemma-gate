@@ -117,7 +117,10 @@ uv run pytest -q
 # 3. Fetch official lightweight public assets into sandbox_data/
 uv run python scripts/fetch_public_assets.py
 
-# 4. Run compact context-firewall CLI gates (<4 KB JSON output)
+# 4. Run the decoupled Router -> Context Firewall -> Specialist demo (5 scenarios, <2s, zero GPU)
+uv run python examples/router_firewall_demo.py
+
+# 5. Or invoke individual context-firewall CLI gates (<4 KB JSON output)
 uv run cellgemma-gate check-target --target NF1 --input sandbox_data/controls_sample.json --dataset tahoe --cell-idx 0 --json
 uv run cellgemma-gate audit-decoder --dataset tahoe --decoder tahoe --json
 uv run cellgemma-gate validate-cache cache/results_cache.json --json
@@ -169,4 +172,4 @@ touch dist/.nojekyll
 
 ### Portable Agent Skill
 
-Agents supporting the Agent Skills specification (Pi, OpenCode, Claude Code, Gemini) can load [`.agents/skills/cellgemma-gate/SKILL.md`](.agents/skills/cellgemma-gate/SKILL.md) to invoke `cellgemma-gate` as a compact context firewall without ingesting raw gene dumps.
+Agents supporting the Agent Skills specification (OpenCode, Pi, Claude Code, Gemini) can load [`.agents/skills/cellgemma-gate/SKILL.md`](.agents/skills/cellgemma-gate/SKILL.md) to invoke `cellgemma-gate` as a compact context firewall without ingesting raw gene dumps. See the verified live execution trace with OpenCode + `opencode/big-pickle` in [`docs/agent_trace_opencode.md`](docs/agent_trace_opencode.md).

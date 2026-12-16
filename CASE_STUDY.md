@@ -74,6 +74,9 @@ uv sync --dev
 uv run pytest -q
 uv run python scripts/fetch_public_assets.py
 
+# Run the 5-scenario decoupled Router -> Context Firewall demo (<2s, zero GPU)
+uv run python examples/router_firewall_demo.py
+
 # Catch out-of-window target truncation before spending GPU time
 uv run cellgemma-gate check-target --target EGFR --input sandbox_data/controls_sample.json --dataset tahoe --cell-idx 0 --json
 
